@@ -23,6 +23,9 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
     private lazy var icons: [String: NSTextAttachment] = [:]
     private var content: Content?
+    private var outsideClickMonitor: Any?
+    private var occlusionObserver: NSObjectProtocol?
+    private var itemVisible = true
 
     init(monitor: SystemMonitor) {
         self.monitor = monitor
@@ -36,7 +39,28 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             button.action = #selector(togglePopover(_:))
         }
         monitor.onMenuBarChange = { [weak self] in self?.update() }
+        observeVisibility()
         update()
+    }
+
+    /// Skips redraws (and lets the monitor stop menu bar sampling) while the item cannot be seen:
+    /// full-screen apps, an auto-hidden menu bar, or overflow behind the notch.
+    private func observeVisibility() {
+        guard let window = statusItem.button?.window else { return }
+        occlusionObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.visibilityChanged() }
+        }
+    }
+
+    private func visibilityChanged() {
+        guard let window = statusItem.button?.window else { return }
+        let visible = window.occlusionState.contains(.visible)
+        guard visible != itemVisible else { return }
+        itemVisible = visible
+        monitor.setMenuBarVisible(visible)
+        if visible { update() }
     }
 
     // MARK: Popover
@@ -60,6 +84,13 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         hosting.sizingOptions = .preferredContentSize
         popover.contentViewController = hosting
         popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+        // macOS 14+ may decline the activation request, and then `.transient` never sees the outside
+        // click. A global monitor (no permission needed for mouse events) closes it reliably.
+        outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
+            matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.popover.performClose(nil) }
+        }
     }
 
     func popoverWillShow(_ notification: Notification) {
@@ -69,6 +100,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     func popoverDidClose(_ notification: Notification) {
         monitor.setDashboardVisible(false)
         popover.contentViewController = nil
+        if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
+        outsideClickMonitor = nil
     }
 
     // MARK: Title
@@ -85,7 +118,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             socTemperature: preferences.showSoCTemperature
         )
         let newContent = Content(summary: monitor.menuBarSummary, visibility: visibility)
-        guard newContent != content, let button = statusItem.button else { return }
+        guard itemVisible, newContent != content, let button = statusItem.button else { return }
         if newContent.visibility != content?.visibility { updateLength(for: visibility) }
         content = newContent
 

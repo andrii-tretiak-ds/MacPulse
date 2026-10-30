@@ -67,6 +67,15 @@ final class SMC {
         return withUnsafeBytes(of: param.bytes) { $0.load(as: Float.self) }
     }
 
+    /// Reads a 1-byte `ui8 ` key.
+    func readUInt8(_ key: UInt32) -> UInt8? {
+        var param = SMCParam()
+        param.key = key
+        param.keyInfo.dataSize = 1
+        param.data8 = Command.readBytes.rawValue
+        return call(&param) ? param.bytes.0 : nil
+    }
+
     private func call(_ param: inout SMCParam) -> Bool {
         var output = SMCParam()
         var outputSize = MemoryLayout<SMCParam>.stride

@@ -13,6 +13,10 @@ struct DashboardView: View {
             Divider()
             temperatureSection
             Divider()
+            powerSection
+            Divider()
+            processSection
+            Divider()
             menuBarSection
             footer
         }
@@ -75,9 +79,58 @@ struct DashboardView: View {
         }
     }
 
+    private var powerSection: some View {
+        let power = monitor.power
+        return VStack(alignment: .leading, spacing: 6) {
+            SectionHeader(symbol: "bolt.fill", title: "Power", tint: .yellow) {
+                Text(power?.systemWatts.map { String(format: "%.1f W", $0) } ?? (power == nil ? "–" : "N/A"))
+                    .font(.headline)
+                    .help("Whole-system power draw (SMC PSTR)")
+            }
+            HStack(spacing: 6) {
+                Image(systemName: "fan").foregroundStyle(.secondary)
+                if let power, !power.hasFans {
+                    Caption("Fanless")
+                } else if let fans = power?.fans, !fans.isEmpty {
+                    Caption(fans.map { "\(Int($0.rpm.rounded()))" }.joined(separator: " · ") + " rpm")
+                    Spacer()
+                    if let fraction = fanLoad(fans) { Caption("\(percent(fraction)) of max") }
+                } else {
+                    Caption(power == nil ? "–" : "N/A")
+                }
+            }
+        }
+    }
+
+    private var processSection: some View {
+        let processes = monitor.processes
+        return VStack(alignment: .leading, spacing: 6) {
+            SectionHeader(symbol: "list.bullet.rectangle", title: "Top processes", tint: .teal) {
+                Caption("your processes")
+                    .help(processHelp(processes))
+            }
+            HStack(alignment: .top, spacing: 14) {
+                ProcessColumn(title: "CPU", rows: processes?.topCPU.map { ($0.name, $0.cpu.map { percent($0) } ?? "–") })
+                ProcessColumn(title: "Memory", rows: processes?.topMemory.map { ($0.name, megabytes($0.memory)) })
+            }
+        }
+    }
+
     private var menuBarSection: some View {
         VStack(alignment: .leading, spacing: 6) {
-            Caption("SHOW IN MENU BAR")
+            HStack {
+                Caption("SHOW IN MENU BAR")
+                Spacer()
+                Picker("Refresh", selection: $preferences.menuBarRefreshSeconds) {
+                    Text("2 s").tag(2)
+                    Text("5 s").tag(5)
+                }
+                .pickerStyle(.segmented)
+                .labelsHidden()
+                .controlSize(.mini)
+                .frame(width: 80)
+                .help("Menu bar refresh interval. 5 s redraws the menu bar less often and uses less CPU.")
+            }
             HStack(spacing: 6) {
                 MetricChip(symbol: "cpu", title: "CPU", isOn: $preferences.showCPU)
                 MetricChip(symbol: "memorychip", title: "RAM", isOn: $preferences.showMemory)
@@ -119,6 +172,21 @@ struct DashboardView: View {
 
     private func gigabytes(_ bytes: UInt64) -> String {
         String(format: "%.1f", Double(bytes) / 1_073_741_824)
+    }
+
+    private func megabytes(_ bytes: UInt64) -> String {
+        let megabytes = Double(bytes) / 1_048_576
+        return megabytes >= 1024 ? String(format: "%.1f GB", megabytes / 1024) : "\(Int(megabytes.rounded())) MB"
+    }
+
+    private func fanLoad(_ fans: [FanReading]) -> Double? {
+        let fractions = fans.compactMap { fan in fan.maximumRPM.map { fan.rpm / $0 } }
+        return fractions.max()
+    }
+
+    private func processHelp(_ processes: ProcessSample?) -> String {
+        let hidden = processes.map { " (\($0.hiddenCount) hidden)" } ?? ""
+        return "System processes of other users\(hidden), e.g. WindowServer or fseventsd, are not visible without administrator rights."
     }
 
     private func celsius(_ value: TemperatureValue) -> String {
@@ -231,6 +299,28 @@ private struct TemperatureRow: View {
                     .gridCellColumns(4)
             }
         }
+    }
+}
+
+/// Three "name … value" rows; "–" placeholders until the first sample arrives.
+private struct ProcessColumn: View {
+    let title: String
+    let rows: [(String, String)]?
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 3) {
+            Caption(title)
+            ForEach(0..<3, id: \.self) { index in
+                let row = rows.flatMap { index < $0.count ? $0[index] : nil }
+                HStack(spacing: 4) {
+                    Text(row?.0 ?? "–").lineLimit(1).truncationMode(.middle)
+                    Spacer(minLength: 2)
+                    Text(row?.1 ?? "").foregroundStyle(.secondary)
+                }
+                .font(.caption)
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 

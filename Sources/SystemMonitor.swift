@@ -23,16 +23,24 @@ struct MenuBarSummary: Equatable {
     var socTemperature: Temperature = .pending
 }
 
+/// Why sampling is paused; sampling runs only while the set is empty.
+enum SuspendReason: Hashable {
+    case systemSleep, displaySleep, sessionInactive, screenLocked
+}
+
 /// Coordinates sampling. Readers run on a background queue; results are published on the main
-/// actor. Sampling follows what is visible: CPU/RAM every 2 s, temperatures every 10 s for the
-/// menu bar and every 5 s while the dashboard is open. A metric that is neither in the menu bar
-/// nor on screen in the dashboard is not sampled. Everything stops while the screens or the
-/// system sleep.
+/// actor. Sampling follows what is visible:
+/// - menu bar: CPU/RAM every 2 or 5 s (preference), temperatures every 10 s, nothing at all while
+///   the item is hidden (full-screen app, notch overflow);
+/// - dashboard open: CPU/RAM/processes every 2 s, temperatures/power/fans every 5 s;
+/// - sleep, display sleep, screen lock, fast user switching: nothing.
 @MainActor
 final class SystemMonitor: ObservableObject {
     @Published private(set) var cpu: CPUSample?
     @Published private(set) var memory: MemorySample?
     @Published private(set) var temperature = TemperatureSample()
+    @Published private(set) var power: PowerSample?
+    @Published private(set) var processes: ProcessSample?
     @Published private(set) var thermalPressure: ThermalPressure?
 
     /// Not `@Published`: the status item is AppKit and is driven by `onMenuBarChange`,
@@ -46,7 +54,8 @@ final class SystemMonitor: ObservableObject {
     private let engine: SamplingEngine
     private let thermal = ThermalMonitor()
     private var dashboardVisible = false
-    private var suspended = false
+    private var menuBarVisible = true
+    private var suspendReasons: Set<SuspendReason> = []
     private var running = false
 
     // Latest values, published to the dashboard properties only while it is visible.
@@ -58,11 +67,13 @@ final class SystemMonitor: ObservableObject {
     init() {
         let engine = SamplingEngine()
         self.engine = engine
-        engine.onFastSample = { [weak self] cpu, memory in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(cpu: cpu, memory: memory) } }
+        engine.onFastSample = { [weak self] cpu, memory, processes in
+            DispatchQueue.main.async {
+                MainActor.assumeIsolated { self?.receive(cpu: cpu, memory: memory, processes: processes) }
+            }
         }
-        engine.onTemperatureSample = { [weak self] sample in
-            DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(temperature: sample) } }
+        engine.onTemperatureSample = { [weak self] sample, power in
+            DispatchQueue.main.async { MainActor.assumeIsolated { self?.receive(temperature: sample, power: power) } }
         }
         preferences.onChange = { [weak self] in
             self?.updatePlan()
@@ -84,10 +95,16 @@ final class SystemMonitor: ObservableObject {
         updatePlan()
     }
 
-    /// Pause all sampling while nobody can see the values (screen/system sleep, session switch).
-    func setSuspended(_ suspended: Bool) {
-        guard suspended != self.suspended else { return }
-        self.suspended = suspended
+    func setSuspended(_ suspended: Bool, reason: SuspendReason) {
+        let changed = suspended ? suspendReasons.insert(reason).inserted : suspendReasons.remove(reason) != nil
+        if changed { updatePlan() }
+    }
+
+    /// The status item is hidden (full-screen app, auto-hidden menu bar, notch overflow):
+    /// nothing in the menu bar needs sampling until it is visible again.
+    func setMenuBarVisible(_ visible: Bool) {
+        guard visible != menuBarVisible else { return }
+        menuBarVisible = visible
         updatePlan()
     }
 
@@ -99,30 +116,38 @@ final class SystemMonitor: ObservableObject {
             publish(\.memory, latestMemory)
             publish(\.temperature, latestTemperature)
             preferences.refreshLoginItem()
+        } else {
+            processes = nil
         }
         updatePlan()
     }
 
     private func updatePlan() {
-        guard running, !suspended else {
+        guard running, suspendReasons.isEmpty else {
             engine.apply(.idle)
             return
         }
-        let fast = dashboardVisible || preferences.showCPU || preferences.showMemory
-        let temperature: SamplingEngine.TemperaturePlan
+        let showsMenuBar = menuBarVisible && !dashboardVisible
+        var plan = SamplingEngine.Plan.idle
+        plan.details = dashboardVisible
+
         if dashboardVisible {
-            temperature = .sample(includeGPUAndSoC: true, interval: .dashboard)
-        } else if preferences.showGPUTemperature || preferences.showSoCTemperature {
-            temperature = .sample(includeGPUAndSoC: true, interval: .menuBar)
-        } else if preferences.showCPUTemperature {
-            temperature = .sample(includeGPUAndSoC: false, interval: .menuBar)
-        } else {
-            temperature = .off
+            plan.fastInterval = 2
+        } else if menuBarVisible, preferences.showCPU || preferences.showMemory {
+            plan.fastInterval = preferences.menuBarRefreshSeconds
         }
-        engine.apply(SamplingEngine.Plan(fast: fast, temperature: temperature))
+
+        if dashboardVisible {
+            plan.temperature = .sample(includeGPUAndSoC: true, interval: .dashboard)
+        } else if showsMenuBar, preferences.showGPUTemperature || preferences.showSoCTemperature {
+            plan.temperature = .sample(includeGPUAndSoC: true, interval: .menuBar)
+        } else if showsMenuBar, preferences.showCPUTemperature {
+            plan.temperature = .sample(includeGPUAndSoC: false, interval: .menuBar)
+        }
+        engine.apply(plan)
     }
 
-    private func receive(cpu: CPUSample?, memory: MemorySample?) {
+    private func receive(cpu: CPUSample?, memory: MemorySample?, processes: ProcessSample?) {
         latestCPU = cpu
         latestMemory = memory
         var summary = menuBarSummary
@@ -133,10 +158,11 @@ final class SystemMonitor: ObservableObject {
         if dashboardVisible {
             publish(\.cpu, cpu)
             publish(\.memory, memory)
+            if let processes { publish(\.processes, processes) }
         }
     }
 
-    private func receive(temperature sample: TemperatureSample) {
+    private func receive(temperature sample: TemperatureSample, power: PowerSample?) {
         // A CPU-only sample must not wipe the last GPU/SoC readings; when they are needed again
         // (dashboard opened, menu bar setting enabled) they are re-read immediately.
         var merged = sample
@@ -149,7 +175,10 @@ final class SystemMonitor: ObservableObject {
         summary.gpuTemperature = .init(merged.gpu)
         summary.socTemperature = .init(merged.soc)
         publishSummary(summary)
-        if dashboardVisible { publish(\.temperature, merged) }
+        if dashboardVisible {
+            publish(\.temperature, merged)
+            if let power { publish(\.power, power) }
+        }
     }
 
     /// Redrawing the menu bar item costs far more than sampling (macOS re-snapshots it for every
@@ -188,18 +217,20 @@ private final class SamplingEngine: @unchecked Sendable {
     }
 
     struct Plan: Equatable {
-        var fast: Bool
+        /// CPU/RAM period in seconds; nil = off.
+        var fastInterval: Int?
         var temperature: TemperaturePlan
-        static let idle = Plan(fast: false, temperature: .off)
+        /// Dashboard-only readings: processes (fast timer), power and fans (temperature timer).
+        var details: Bool
+        static let idle = Plan(fastInterval: nil, temperature: .off, details: false)
     }
 
-    private static let fastInterval: DispatchTimeInterval = .seconds(2)
     private static let menuBarTemperatureInterval: DispatchTimeInterval = .seconds(10)
     private static let dashboardTemperatureInterval: DispatchTimeInterval = .seconds(5)
 
     /// Set once before the first `apply`; invoked on `queue`.
-    var onFastSample: (@Sendable (CPUSample?, MemorySample?) -> Void)?
-    var onTemperatureSample: (@Sendable (TemperatureSample) -> Void)?
+    var onFastSample: (@Sendable (CPUSample?, MemorySample?, ProcessSample?) -> Void)?
+    var onTemperatureSample: (@Sendable (TemperatureSample, PowerSample?) -> Void)?
 
     private let queue = DispatchQueue(label: "MacPulse.sampling", qos: .utility)
     private var plan = Plan.idle
@@ -208,6 +239,8 @@ private final class SamplingEngine: @unchecked Sendable {
     private lazy var cpuReader = CPUReader()
     private lazy var memoryReader = MemoryReader()
     private lazy var temperatureReader = TemperatureReader()
+    private lazy var powerReader = PowerReader()
+    private lazy var processReader = ProcessReader()
 
     func apply(_ plan: Plan) {
         queue.async { self.reschedule(plan) }
@@ -217,26 +250,33 @@ private final class SamplingEngine: @unchecked Sendable {
         let oldPlan = plan
         plan = newPlan
 
-        if newPlan.fast != oldPlan.fast {
+        if newPlan.details && !oldPlan.details { processReader.reset() }
+
+        if newPlan.fastInterval != oldPlan.fastInterval || newPlan.details != oldPlan.details {
             fastTimer?.cancel()
             fastTimer = nil
-            if newPlan.fast {
-                cpuReader.reset()
-                fastTimer = makeTimer(interval: Self.fastInterval, leeway: .milliseconds(200)) { [weak self] in
+            if let seconds = newPlan.fastInterval {
+                // Only a restart after a pause resets the CPU delta; an interval change keeps it, so
+                // opening the dashboard shows CPU immediately instead of "–".
+                if oldPlan.fastInterval == nil { cpuReader.reset() }
+                let details = newPlan.details
+                fastTimer = makeTimer(interval: .seconds(seconds), leeway: .milliseconds(200 * seconds)) { [weak self] in
                     guard let self else { return }
-                    onFastSample?(cpuReader.sample(), memoryReader.sample())
+                    onFastSample?(cpuReader.sample(), memoryReader.sample(), details ? processReader.sample() : nil)
                 }
             }
         }
 
-        if newPlan.temperature != oldPlan.temperature {
+        if newPlan.temperature != oldPlan.temperature || newPlan.details != oldPlan.details {
             temperatureTimer?.cancel()
             temperatureTimer = nil
             if case .sample(let includeGPUAndSoC, let interval) = newPlan.temperature {
                 let period = interval == .dashboard ? Self.dashboardTemperatureInterval : Self.menuBarTemperatureInterval
+                let details = newPlan.details
                 temperatureTimer = makeTimer(interval: period, leeway: .seconds(1)) { [weak self] in
                     guard let self else { return }
-                    onTemperatureSample?(temperatureReader.read(includeGPUAndSoC: includeGPUAndSoC))
+                    onTemperatureSample?(temperatureReader.read(includeGPUAndSoC: includeGPUAndSoC),
+                                         details ? powerReader.read() : nil)
                 }
             }
         }

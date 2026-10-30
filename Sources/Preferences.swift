@@ -10,6 +10,7 @@ final class Preferences: ObservableObject {
         static let showCPUTemperature = "showCPUTemperature"
         static let showGPUTemperature = "showGPUTemperature"
         static let showSoCTemperature = "showSoCTemperature"
+        static let menuBarRefreshSeconds = "menuBarRefreshSeconds"
     }
 
     @Published var showCPU: Bool { didSet { store(showCPU, Key.showCPU) } }
@@ -17,11 +18,18 @@ final class Preferences: ObservableObject {
     @Published var showCPUTemperature: Bool { didSet { store(showCPUTemperature, Key.showCPUTemperature) } }
     @Published var showGPUTemperature: Bool { didSet { store(showGPUTemperature, Key.showGPUTemperature) } }
     @Published var showSoCTemperature: Bool { didSet { store(showSoCTemperature, Key.showSoCTemperature) } }
+    /// How often the menu bar CPU/RAM values refresh: 2 or 5 s. The dashboard always uses 2 s.
+    @Published var menuBarRefreshSeconds: Int {
+        didSet {
+            defaults.set(menuBarRefreshSeconds, forKey: Key.menuBarRefreshSeconds)
+            onChange?()
+        }
+    }
 
     @Published private(set) var launchAtLogin = false
     @Published private(set) var loginItemMessage: String?
 
-    /// Called after any menu bar visibility change.
+    /// Called after any menu bar setting change.
     var onChange: (() -> Void)?
 
     private let defaults = UserDefaults.standard
@@ -31,12 +39,14 @@ final class Preferences: ObservableObject {
         defaults.register(defaults: [
             Key.showCPU: true, Key.showMemory: true, Key.showCPUTemperature: false,
             Key.showGPUTemperature: false, Key.showSoCTemperature: false,
+            Key.menuBarRefreshSeconds: 2,
         ])
         showCPU = defaults.bool(forKey: Key.showCPU)
         showMemory = defaults.bool(forKey: Key.showMemory)
         showCPUTemperature = defaults.bool(forKey: Key.showCPUTemperature)
         showGPUTemperature = defaults.bool(forKey: Key.showGPUTemperature)
         showSoCTemperature = defaults.bool(forKey: Key.showSoCTemperature)
+        menuBarRefreshSeconds = defaults.integer(forKey: Key.menuBarRefreshSeconds) == 5 ? 5 : 2
         refreshLoginItem()
     }
 

@@ -5,7 +5,8 @@ A tiny native macOS menu bar monitor for Apple Silicon. The menu bar always show
 `[cpu] 22%  [memorychip] 20GB`
 
 Clicking it opens a detailed dashboard: P/E-core load, memory and swap, CPU / GPU / SoC-die
-temperatures, memory and thermal pressure. CPU, GPU and SoC temperatures can also be added to
+temperatures, memory and thermal pressure, system power and fan speed, and the top processes by
+CPU and memory. Clicking anywhere outside closes it. CPU, GPU and SoC temperatures can also be added to
 the menu bar from the dashboard (`[thermometer] 74°  [display] 61°  [grid] 63°`).
 
 AppKit `NSStatusItem` + SwiftUI dashboard popover, no Dock icon, no windows, no dependencies, no root.
@@ -45,10 +46,35 @@ System Settings › General › Login Items.
 | GPU temperature | SMC `Tg*` sensors | 10 s (5 s while the dashboard is open) |
 | SoC die temperature | PMU `tdie*` sensors via IOHIDEventSystemClient | 10 s (5 s while the dashboard is open) |
 | Thermal pressure | `com.apple.system.thermalpressurelevel` notification | event-driven |
+| System power | SMC `PSTR` (matches the battery controller's `PowerTelemetryData.SystemLoad` average) | 5 s, dashboard only |
+| Fans | SMC `FNum`, `F<n>Ac` (actual), `F<n>Mx` (max) | 5 s, dashboard only |
+| Top processes | `proc_listallpids` + `proc_pid_rusage` (CPU time delta, physical footprint) | 2 s, dashboard only |
+
+**Top processes are your own processes only.** macOS hides CPU/memory of other users' processes
+(root daemons such as `fseventsd`, `WindowServer`) unless you are root; Activity Monitor uses a
+privileged system helper for that. MacPulse deliberately runs without privileges.
 
 Sampling follows what is visible. A metric hidden from the menu bar is not sampled while the
 dashboard is closed. With the default menu bar (CPU + RAM), temperature sensors are read only
-while the dashboard is open. Everything pauses during display sleep, system sleep and fast user switching.
+while the dashboard is open. Nothing is sampled or redrawn while the item cannot be seen (full-screen
+app, auto-hidden menu bar, notch overflow) or during system sleep, display sleep, screen lock and
+fast user switching.
+
+## Measured resource use
+
+M4 Pro, macOS 26, two displays, under heavy background load (a Docker VM using ~4.5 cores):
+
+| | CPU | Memory |
+|---|---|---|
+| Menu bar refresh 2 s (default) | ~0.3–0.35 % | 13 MB, 27–30 MB after the dashboard was first opened |
+| Menu bar refresh 5 s | **~0.13 %** | same |
+| Screen locked / asleep | ~0.03 % | same |
+| Dashboard open | 2–4 % | ~30 MB; macOS adds ~110 MB of graphics memory for ~1 s while any popover appears |
+
+Almost all of the menu bar cost is macOS itself: on every label change it re-snapshots the status
+item for each display (~3–8 ms). Sampling CPU+RAM costs 0.004 %, all temperatures every 10 s 0.05 %.
+To reduce redraws, the CPU % label ignores ±1 point jitter (changes of 2+ points show at once,
+smaller ones within 10 s) and the item has a fixed width.
 
 ### Temperature details and caveats
 
@@ -74,7 +100,10 @@ Sources/
   MemoryReader.swift     RAM usage, swap, pressure
   TemperatureReader.swift SMC + PMU temperature sensors
   SMC.swift              Read-only AppleSMC client
+  PowerReader.swift      System power, fans
+  ProcessReader.swift    Top processes
   ThermalMonitor.swift   macOS thermal pressure
+  Severity.swift         Thresholds and colours
   Preferences.swift      Menu bar visibility, launch at login
   StatusBarController.swift  Menu bar item (icons, severity colours) + popover
   DashboardView.swift    Dashboard (SwiftUI)
