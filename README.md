@@ -1,120 +1,224 @@
 # MacPulse
 
-A tiny native macOS menu bar monitor for Apple Silicon. The menu bar always shows CPU and RAM:
+**A tiny, free, native system monitor for the macOS menu bar on Apple Silicon.**
 
-`[cpu] 22%  [memorychip] 20GB`
+CPU and memory at a glance in the menu bar, and one click opens a quiet dark dashboard with
+P/E-core load, memory and swap, real CPU / GPU / SoC temperatures, power draw, fans and the
+heaviest processes.
 
-Clicking it opens a detailed dashboard: P/E-core load, memory and swap, CPU / GPU / SoC-die
-temperatures, memory and thermal pressure, system power and fan speed, and the top processes by
-CPU and memory. Clicking anywhere outside closes it. CPU, GPU and SoC temperatures can also be added to
-the menu bar from the dashboard (`[thermometer] 74°  [display] 61°  [grid] 63°`).
+<p align="center">
+  <img src="docs/images/dashboard.png" width="392" alt="MacPulse dashboard: CPU, memory, temperature, power, top processes and menu bar settings">
+</p>
 
-AppKit `NSStatusItem` + SwiftUI dashboard popover, no Dock icon, no windows, no dependencies, no root.
+Menu bar item:
 
-**Colours:** values use the native menu bar colour and turn **orange** (high) or **red** (critical)
-only when needed: CPU ≥ 70 % / ≥ 90 %, memory pressure *warning* / *critical*, temperatures
-≥ 85 °C / ≥ 95 °C. Hover the item for a plain-text tooltip. Each metric can be hidden from the
-dashboard ("Show in menu bar"). On notched MacBooks macOS hides status items that don't fit, so
-hide a few if the item disappears.
-
-Why AppKit for the menu bar item: SwiftUI `MenuBarExtra` renders its label as a monochrome
-template and drops colours. An attributed `NSStatusItem` title renders natively and sharply on
-every display, and is cheaper (no SwiftUI scene re-render every update).
-
-## Build & run
-
-Requires only the Xcode **Command Line Tools** (`xcode-select --install`); Xcode itself is not needed.
-
-```sh
-./build.sh            # → build/MacPulse.app (Release, arm64, macOS 13+)
-./build.sh --install  # also copies it to /Applications
-open /Applications/MacPulse.app
+```
+10% · 17 GB
 ```
 
-**Launch at login:** click the menu bar item and tick *Launch at login*. Install to
-`/Applications` first, because login items point at the app's location. If macOS asks, allow it in
-System Settings › General › Login Items.
+- **Native and light.** About 300 KB, written in Swift with AppKit and SwiftUI. It has no Dock icon
+  and no dependencies, and it never runs as root. It uses ~0.1–0.3 % of one core with only the menu
+  bar visible and under 1 % with the dashboard open (see [Resource use](#resource-use)).
+- **Real sensors only.** Temperatures come from the SMC and the on-die PMU sensors. Implausible
+  readings are discarded rather than shown, and a sensor this Mac doesn't have simply isn't shown.
+- **Private by design.** MacPulse has no network code, sends no analytics and needs no
+  permissions. Nothing leaves your Mac.
+- **Free and open source** under the [MIT license](LICENSE).
 
-## What is measured, and how
+## Contents
+
+- [Requirements](#requirements)
+- [Install](#install)
+- [Using MacPulse](#using-macpulse)
+- [What is measured](#what-is-measured)
+- [Resource use](#resource-use)
+- [Privacy and permissions](#privacy-and-permissions)
+- [Build from source](#build-from-source)
+- [Uninstall](#uninstall)
+- [FAQ and troubleshooting](#faq-and-troubleshooting)
+- [Documentation](#documentation)
+- [Contributing](#contributing)
+
+## Requirements
+
+- A Mac with **Apple Silicon** (M1 or later). Temperature sensors are read with Apple Silicon
+  naming conventions, and the app is built for `arm64` only.
+- **macOS 13 Ventura or later.** Developed and tested on an M4 Pro with macOS 27. Older systems are
+  supported by the build settings but have not been tested by the author, so
+  [bug reports](../../issues) are welcome.
+
+## Install
+
+### Download (recommended)
+
+1. Download `MacPulse-<version>-arm64.zip` from the [latest release](../../releases/latest).
+2. Unzip it and move **MacPulse.app** to **/Applications**.
+3. Open it. A menu bar item such as `10% · 17 GB` appears and there is no window or Dock icon.
+
+**"MacPulse can't be opened" / "Apple could not verify…":** the release is ad-hoc signed, not
+notarized by Apple, because notarization needs a paid developer account. Open it once in either of
+these ways:
+
+- **System Settings › Privacy & Security**, scroll down and click **Open Anyway** next to the
+  MacPulse message, then confirm. On macOS 14 and earlier you can also right-click the app in
+  Finder and choose **Open**.
+- Or remove the download quarantine flag in Terminal:
+
+  ```sh
+  xattr -dr com.apple.quarantine /Applications/MacPulse.app
+  ```
+
+If you'd rather not trust a binary, [build it from source](#build-from-source) in about 30 seconds.
+
+### Launch at login
+
+Click the menu bar item and tick **Launch at login**. Install to `/Applications` first, because
+the login item points at the app's location. If macOS asks, allow MacPulse in **System Settings ›
+General › Login Items**.
+
+## Using MacPulse
+
+### Menu bar
+
+The item shows the metrics you choose, separated by `·`, in the menu bar's own font colour:
+
+| Metric | Example | Turns orange / red at |
+|---|---|---|
+| CPU usage | `10%` | ≥ 70 % / ≥ 90 % |
+| Memory used | `17 GB` | memory pressure *warning* / *critical* |
+| CPU, GPU, SoC temperature | `39°` | ≥ 85 °C / ≥ 95 °C |
+
+CPU and RAM are shown by default. Hover the item for a plain-text tooltip that names every value.
+The item has a fixed width, so it doesn't jump as numbers change. On notched MacBooks macOS hides
+menu bar items that don't fit next to the notch, so if MacPulse disappears, turn a metric off.
+
+### Dashboard
+
+Click the item to open the dashboard and click anywhere outside it to close it.
+
+| Section | What you see |
+|---|---|
+| **CPU** | Total load, plus performance (P) and efficiency (E) cluster load |
+| **Memory** | Used / total, swap in use, usage bar, macOS memory pressure (green / yellow / red dot) |
+| **Temperature** | CPU, GPU and SoC die averages with the hottest sensor of each, plus the macOS thermal state (Nominal, Fair, Serious, Critical) |
+| **Power** | Whole-system power draw in watts and fan speed (`Fans off` when idle or fanless) |
+| **Top processes** | Your three heaviest processes by CPU or by memory (switch with CPU / Memory). Helper processes are shortened, e.g. `Google Chrome Helper (Renderer)` → `Chrome · Renderer` |
+| **Menu bar** | Toggle CPU, RAM, CPU°, GPU° and SoC° in the menu bar, and click **Refresh** to switch the menu bar update interval between 2 s and 5 s |
+
+Green, yellow and red are only used for status and warnings. Sections a Mac can't report, such as
+a sensor that doesn't exist or no power reading, take no space.
+
+## What is measured
 
 | Metric | Source | Interval |
 |---|---|---|
-| CPU % (total, P-cores, E-cores) | `host_processor_info` tick deltas; P/E mapping from `IODeviceTree:/cpus` (`cluster-type`) | 2 s |
-| Memory used / total | `host_statistics64`: app (anonymous − purgeable) + wired + compressed, the same as Activity Monitor's "Memory Used" | 2 s |
-| Memory pressure | `kern.memorystatus_vm_pressure_level` | 2 s |
-| CPU temperature | SMC `Tp*` (P-core) + `Te*` (E-core) die sensors: average, plus the hottest sensor | 10 s (5 s while the dashboard is open) |
-| GPU temperature | SMC `Tg*` sensors | 10 s (5 s while the dashboard is open) |
-| SoC die temperature | PMU `tdie*` sensors via IOHIDEventSystemClient | 10 s (5 s while the dashboard is open) |
-| Thermal pressure | `com.apple.system.thermalpressurelevel` notification | event-driven |
-| System power | SMC `PSTR` (matches the battery controller's `PowerTelemetryData.SystemLoad` average) | 5 s, dashboard only |
+| CPU % (total, P-cores, E-cores) | `host_processor_info` tick deltas. P/E mapping from `IODeviceTree:/cpus` (`cluster-type`) | menu bar 2 or 5 s, dashboard 2 s |
+| Memory used / total | `host_statistics64`: app (anonymous − purgeable) + wired + compressed, the same as Activity Monitor's "Memory Used" | same as CPU |
+| Swap | `vm.swapusage` | same as CPU |
+| Memory pressure | `kern.memorystatus_vm_pressure_level` | same as CPU |
+| CPU temperature | SMC `Tp*` (P-core) and `Te*` (E-core) die sensors: average plus the hottest sensor | 10 s, or 5 s with the dashboard open |
+| GPU temperature | SMC `Tg*` sensors | 10 s, or 5 s with the dashboard open |
+| SoC die temperature | PMU `tdie*` sensors via `IOHIDEventSystemClient` | 10 s, or 5 s with the dashboard open |
+| Thermal state | `com.apple.system.thermalpressurelevel` notification | event-driven |
+| System power | SMC `PSTR` | 5 s, dashboard only |
 | Fans | SMC `FNum`, `F<n>Ac` (actual), `F<n>Mx` (max) | 5 s, dashboard only |
-| Top processes | `proc_listallpids` + `proc_pid_rusage` (CPU time delta, physical footprint) | 2 s, dashboard only |
+| Top processes | `proc_listallpids` + `proc_pid_rusage` (CPU-time delta, physical footprint) | 2 s, dashboard only |
 
-**Top processes are your own processes only.** macOS hides CPU/memory of other users' processes
-(root daemons such as `fseventsd`, `WindowServer`) unless you are root; Activity Monitor uses a
-privileged system helper for that. MacPulse deliberately runs without privileges.
+**MacPulse only samples what you can see.** A metric hidden from the menu bar isn't read while the
+dashboard is closed. With the default menu bar (CPU + RAM) the temperature sensors are read only
+while the dashboard is open. Nothing is sampled or redrawn while the item can't be seen (full-screen
+app, auto-hidden menu bar, notch overflow), or during sleep, display sleep, screen lock and fast
+user switching.
 
-Sampling follows what is visible. A metric hidden from the menu bar is not sampled while the
-dashboard is closed. With the default menu bar (CPU + RAM), temperature sensors are read only
-while the dashboard is open. Nothing is sampled or redrawn while the item cannot be seen (full-screen
-app, auto-hidden menu bar, notch overflow) or during system sleep, display sleep, screen lock and
-fast user switching.
+See [docs/METRICS.md](docs/METRICS.md) for the details: how temperatures are discovered and
+filtered, why top processes are limited to your own, and what each number means.
 
-## Measured resource use
+## Resource use
 
-M4 Pro, macOS 26, two displays, under heavy background load (a Docker VM using ~4.5 cores):
+Measured on an M4 Pro with macOS 27, two displays:
 
-| | CPU | Memory |
+| State | CPU (share of one core) | Memory |
 |---|---|---|
-| Menu bar refresh 2 s (default) | ~0.3–0.35 % | 13 MB, 27–30 MB after the dashboard was first opened |
-| Menu bar refresh 5 s | **~0.13 %** | same |
-| Screen locked / asleep | ~0.03 % | same |
-| Dashboard open | 2–4 % | ~30 MB; macOS adds ~110 MB of graphics memory for ~1 s while any popover appears |
+| Menu bar only, 2 s refresh (default) | ~0.1–0.3 % | ~45 MB |
+| Menu bar only, 5 s refresh | lower: fewer menu bar redraws | same |
+| Dashboard open | ~0.9 % | ~30–75 MB while open |
+| Asleep, screen locked, item hidden | ~0 % (sampling stops) | same |
 
-Almost all of the menu bar cost is macOS itself: on every label change it re-snapshots the status
-item for each display (~3–8 ms). Sampling CPU+RAM costs 0.004 %, all temperatures every 10 s 0.05 %.
-To reduce redraws, the CPU % label ignores ±1 point jitter (changes of 2+ points show at once,
-smaller ones within 10 s) and the item has a fixed width.
+Most of the menu bar cost is macOS itself, which re-snapshots a status item on every change. So the
+CPU label ignores ±1-point jitter (changes of 2+ points appear at once, smaller ones within 10 s),
+and the item has a fixed width. The dashboard deliberately has no animations: SwiftUI renders a
+popover on the CPU, and rolling-digit transitions alone used ~14 % of a core.
 
-### Temperature details and caveats
+## Privacy and permissions
 
-- **No fabricated values.** SMC keys are enumerated once at startup (~12 ms) and classified by the
-  Apple Silicon naming families. No sensor value is hardcoded. Readings outside 15–125 °C are
-  discarded. On an M4 Pro a power-gated (idle) P-cluster reports −4…5 °C, and those values must
-  never be shown. If no plausible reading exists the UI shows **N/A** with the reason.
-- `Tpx*`/`Tex*` keys are SMC-computed per-cluster aggregates, not physical sensors, so they are
-  excluded from averages.
-- **API stability:** the SMC protocol is undocumented, but it is reached only through public IOKit
-  calls (`IOServiceOpen`, `IOConnectCallStructMethod`) and is read-only. The HID functions used for
-  the SoC reading are private IOKit exports, resolved at runtime with `dlsym`. If a future macOS
-  removes them, SoC shows N/A and nothing else breaks. Sensor names can change with new chips. The
-  prefix families have been stable from M1 to M4.
+- **No network access.** The app contains no networking code, collects no analytics or telemetry
+  and has no update checks.
+- **No permission prompts.** It needs no Accessibility, Screen Recording, Full Disk Access or
+  administrator password.
+- **Read-only hardware access.** The SMC is only read, never written.
+- **Stored settings:** only your menu bar choices, the refresh interval and the selected process
+  tab, in the app's own `UserDefaults` domain (`app.macpulse.MacPulse`).
 
-## Project layout
+## Build from source
 
-```
-Sources/
-  MacPulseApp.swift      App entry, sleep/wake lifecycle
-  SystemMonitor.swift    Sampling plan, background timers, main-actor publishing
-  CPUReader.swift        CPU usage
-  MemoryReader.swift     RAM usage, swap, pressure
-  TemperatureReader.swift SMC + PMU temperature sensors
-  SMC.swift              Read-only AppleSMC client
-  PowerReader.swift      System power, fans
-  ProcessReader.swift    Top processes
-  ThermalMonitor.swift   macOS thermal pressure
-  Severity.swift         Thresholds and colours
-  Preferences.swift      Menu bar visibility, launch at login
-  StatusBarController.swift  Menu bar item (icons, severity colours) + popover
-  DashboardView.swift    Dashboard (SwiftUI)
-  MacPulse-Bridging.h    C layout of the SMC parameter block
+You only need the Xcode **Command Line Tools**; full Xcode isn't required.
+
+```sh
+xcode-select --install              # once, if you don't have the tools yet
+git clone https://github.com/andrii-tretiak-ds/MacPulse.git
+cd MacPulse
+./build.sh                          # → build/MacPulse.app (Release, arm64, macOS 13+)
+./build.sh --install                # also copies it to /Applications (quits a running copy)
+open /Applications/MacPulse.app
 ```
 
-## Troubleshooting
+The script compiles all sources with `swiftc` (Swift 6 language mode), strips the binary and
+ad-hoc signs the app, which Apple Silicon and launch-at-login require.
 
-`build.sh` works around a broken Command Line Tools install. In that case a stale 2023
-`usr/include/swift/module.modulemap` sits next to `bridging.modulemap`, and the compiler fails
-with `redefinition of module 'SwiftBridging'`. The script hides the stale file through a compiler
-VFS overlay and does not modify the system. The permanent fix is
-`sudo rm /Library/Developer/CommandLineTools/usr/include/swift/module.modulemap`, or reinstalling
+## Uninstall
+
+1. Click the menu bar item and untick **Launch at login**, then click **Quit**.
+2. Delete `/Applications/MacPulse.app`.
+3. Optional: remove its settings with `defaults delete app.macpulse.MacPulse`.
+
+## FAQ and troubleshooting
+
+**The menu bar item disappeared.** On a notched MacBook macOS hides items that don't fit. Turn off a
+metric (or quit another menu bar app). MacPulse also pauses itself while hidden.
+
+**Why are some processes missing from Top processes?** macOS hides CPU and memory usage of other
+users' processes, such as root daemons and `WindowServer`, from non-privileged apps. Activity
+Monitor uses a privileged helper for that. MacPulse deliberately runs without privileges, so it
+lists your own processes. Hover **Top processes** to see how many were hidden.
+
+**A temperature column is missing.** That sensor family doesn't exist on your chip, or all its
+sensors returned implausible values, which happens while a cluster is power-gated. MacPulse never
+shows invented numbers.
+
+**Memory differs from Activity Monitor's "Memory Used".** It uses the same formula (app + wired +
+compressed), but samples at a different moment. Small differences are normal.
+
+**Does it work on Intel Macs?** No. Temperature sensors and CPU cluster detection are specific to
+Apple Silicon, and the build targets `arm64`.
+
+**Build fails with `redefinition of module 'SwiftBridging'`.** Some Command Line Tools installs
+contain a stale `usr/include/swift/module.modulemap`. `build.sh` detects this and hides the file
+with a compiler VFS overlay without changing your system. The permanent fix is
+`sudo rm /Library/Developer/CommandLineTools/usr/include/swift/module.modulemap` or reinstalling
 the Command Line Tools.
+
+## Documentation
+
+- [docs/METRICS.md](docs/METRICS.md): every metric, its source, and its caveats.
+- [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md): how the app is put together (sampling engine,
+  threading, menu bar item, dashboard, performance decisions, private APIs).
+- [CHANGELOG.md](CHANGELOG.md): release history.
+
+## Contributing
+
+Bug reports, sensor findings from other chips and pull requests are welcome. See
+[CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE) © 2026 Andrii Tretiak
