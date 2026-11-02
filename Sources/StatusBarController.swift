@@ -1,9 +1,9 @@
 import AppKit
 import SwiftUI
 
-/// The menu bar item: an attributed title with SF Symbol icons, where values switch from the
-/// native menu bar colour to orange/red only when they are high. Clicking it opens the dashboard
-/// in a popover.
+/// The menu bar item: plain text such as "10% · 19 GB · 39°" on the system menu bar background,
+/// where values switch from the native menu bar colour to orange/red only when they are high.
+/// Clicking it opens the dashboard in a popover.
 ///
 /// AppKit rather than `MenuBarExtra`, because MenuBarExtra renders its label as a monochrome
 /// template and drops all colours.
@@ -20,8 +20,7 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private let monitor: SystemMonitor
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let popover = NSPopover()
-    private let font = NSFont.monospacedDigitSystemFont(ofSize: NSFont.menuBarFont(ofSize: 0).pointSize, weight: .regular)
-    private lazy var icons: [String: NSTextAttachment] = [:]
+    private let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
     private var content: Content?
     private var outsideClickMonitor: Any?
     private var occlusionObserver: NSObjectProtocol?
@@ -32,6 +31,14 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         super.init()
 
         popover.behavior = .transient
+        // The dashboard is designed dark-only; this keeps the popover chrome dark too.
+        popover.appearance = NSAppearance(named: .darkAqua)
+        // No arrow, like the system menu bar panels (Control Center, Wi-Fi) since macOS 26: the arrow
+        // is drawn by the popover's Liquid Glass, which stays light grey next to the dark dashboard.
+        // Private key, so only set when the popover still understands it.
+        if popover.responds(to: NSSelectorFromString("setShouldHideAnchor:")) {
+            popover.setValue(true, forKey: "shouldHideAnchor")
+        }
         popover.delegate = self
 
         if let button = statusItem.button {
@@ -160,39 +167,38 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         let title = NSMutableAttributedString()
         var descriptions: [String] = []
 
-        func append(symbol: String, value: String, severity: Severity, description: String) {
-            if title.length > 0 { title.append(text("  ", .normal)) }
-            title.append(icon(symbol, severity))
-            title.append(text("\u{2009}" + value, severity))
+        func append(_ value: String, severity: Severity, description: String) {
+            if title.length > 0 { title.append(text(" · ", .normal)) }
+            title.append(text(value, severity))
             descriptions.append(description)
         }
 
         if visibility.cpu {
             let percent = summary.cpuPercent
-            append(symbol: "cpu", value: "\(Self.padded(percent))%",
+            append("\(Self.padded(percent))%",
                    severity: percent.map { Severity.cpu(percent: $0) } ?? .normal,
                    description: "CPU usage \(percent.map { "\($0)%" } ?? "–")")
         }
         if visibility.memory {
             let used = summary.memoryUsedGB
-            append(symbol: "memorychip", value: "\(Self.padded(used))GB",
+            append("\(Self.padded(used)) GB",
                    severity: Severity.memory(summary.memoryPressure),
                    description: "Memory used \(used.map { "\($0) GB" } ?? "–"), pressure \(summary.memoryPressure.title)")
         }
-        let temperatures: [(Bool, MenuBarSummary.Temperature, String, String)] = [
-            (visibility.cpuTemperature, summary.cpuTemperature, "thermometer.medium", "CPU"),
-            (visibility.gpuTemperature, summary.gpuTemperature, "display", "GPU"),
-            (visibility.socTemperature, summary.socTemperature, "square.grid.3x3", "SoC die"),
+        let temperatures: [(Bool, MenuBarSummary.Temperature, String)] = [
+            (visibility.cpuTemperature, summary.cpuTemperature, "CPU"),
+            (visibility.gpuTemperature, summary.gpuTemperature, "GPU"),
+            (visibility.socTemperature, summary.socTemperature, "SoC die"),
         ]
-        for (visible, temperature, symbol, name) in temperatures where visible {
+        for (visible, temperature, name) in temperatures where visible {
             switch temperature {
             case .pending:
-                append(symbol: symbol, value: "\(Self.figureSpace)–°", severity: .normal, description: "\(name) –")
+                append("\(Self.padded(nil))°", severity: .normal, description: "\(name) temperature –")
             case .unavailable:
-                append(symbol: symbol, value: "N/A", severity: .normal, description: "\(name) temperature N/A")
+                append("\(Self.padded(nil))°", severity: .normal, description: "\(name) temperature unavailable")
             case .celsius(let value):
-                append(symbol: symbol, value: "\(Self.padded(value))°", severity: .temperature(celsius: value),
-                       description: "\(name) \(value) °C")
+                append("\(Self.padded(value))°", severity: .temperature(celsius: value),
+                       description: "\(name) temperature \(value) °C")
             }
         }
         return (title, descriptions)
@@ -200,28 +206,6 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private func text(_ string: String, _ severity: Severity) -> NSAttributedString {
         NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: severity.nsColor])
-    }
-
-    /// Template images inside attributed text are tinted with the run's foreground colour.
-    private func icon(_ symbol: String, _ severity: Severity) -> NSAttributedString {
-        let attachment = icons[symbol] ?? makeAttachment(symbol)
-        icons[symbol] = attachment
-        let string = NSMutableAttributedString(attachment: attachment)
-        string.addAttributes([.foregroundColor: severity.nsColor, .font: font], range: NSRange(location: 0, length: string.length))
-        return string
-    }
-
-    private func makeAttachment(_ symbol: String) -> NSTextAttachment {
-        let attachment = NSTextAttachment()
-        // Slightly larger than the 13 pt menu bar text so the glyph detail stays legible.
-        let configuration = NSImage.SymbolConfiguration(pointSize: font.pointSize + 1, weight: .medium)
-        guard let image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?
-            .withSymbolConfiguration(configuration) else { return attachment }
-        image.isTemplate = true
-        attachment.image = image
-        attachment.bounds = CGRect(x: 0, y: (font.capHeight - image.size.height) / 2,
-                                   width: image.size.width, height: image.size.height)
-        return attachment
     }
 
     /// Pads to two digits with a figure space (same width as a digit) so values keep their

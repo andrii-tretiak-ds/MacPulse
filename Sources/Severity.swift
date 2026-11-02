@@ -23,11 +23,13 @@ enum Severity {
         celsius >= 95 ? .critical : celsius >= 85 ? .high : .normal
     }
 
+    /// Follows `ProcessInfo.ThermalState`: moderate pressure is "fair" (not a warning),
+    /// heavy is "serious", trapping and sleeping are "critical".
     static func thermal(_ pressure: ThermalPressure?) -> Severity {
         switch pressure {
-        case .moderate: .high
-        case .heavy, .trapping, .sleeping: .critical
-        case .nominal, nil: .normal
+        case .heavy: .high
+        case .trapping, .sleeping: .critical
+        case .nominal, .moderate, nil: .normal
         }
     }
 
@@ -41,12 +43,15 @@ enum Severity {
         }
     }
 
-    /// Dashboard colour: `normal` when nothing is wrong, orange/red otherwise.
+    /// Dashboard colour: `normal` when nothing is wrong, yellow/red otherwise.
     func color(or normal: Color) -> Color {
         switch self {
         case .normal: normal
-        case .high: .orange
-        case .critical: .red
+        case .high: Palette.warning
+        case .critical: Palette.critical
         }
     }
+
+    /// Status dot colour: green, yellow or red.
+    var statusColor: Color { color(or: Palette.positive) }
 }

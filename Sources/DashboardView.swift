@@ -1,177 +1,254 @@
 import SwiftUI
 
+/// Which list the "Top processes" section shows.
+enum ProcessSort: String {
+    case cpu, memory
+}
+
 /// Expanded statistics shown when the menu bar item is clicked.
+///
+/// Quiet native layout: grey section names, large white numbers, one accent colour, no dividers
+/// except above the footer. Sections this Mac cannot report take no space.
 struct DashboardView: View {
     @ObservedObject var monitor: SystemMonitor
     @ObservedObject var preferences: Preferences
+    @AppStorage("dashboardProcessSort") private var processSort: ProcessSort = .cpu
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 12) {
+        VStack(alignment: .leading, spacing: Metrics.sectionSpacing) {
             cpuSection
-            Divider()
             memorySection
-            Divider()
             temperatureSection
-            Divider()
             powerSection
-            Divider()
             processSection
-            Divider()
-            menuBarSection
             footer
         }
-        .padding(14)
-        .frame(width: 300)
-        .monospacedDigit()
+        .padding(Metrics.padding)
+        .frame(width: Metrics.width)
+        .foregroundStyle(.white)
+        .background(Palette.background)
+        .environment(\.colorScheme, .dark)
     }
 
-    // MARK: Sections
+    // MARK: CPU
 
     private var cpuSection: some View {
         let cpu = monitor.cpu
-        let severity = cpu.map { Severity.cpu(percent: percentValue($0.total)) } ?? .normal
-        return VStack(alignment: .leading, spacing: 6) {
-            SectionHeader(symbol: "cpu", title: "CPU", tint: .blue) {
-                Text(percent(cpu?.total)).font(.headline).foregroundStyle(severity.color(or: .primary))
+        let cores = [
+            cpu?.performance.map { "P-cores \(percent($0))" },
+            cpu?.efficiency.map { "E-cores \(percent($0))" },
+        ].compactMap { $0 }
+        return HStack(alignment: .lastTextBaseline) {
+            VStack(alignment: .leading, spacing: 1) {
+                SectionTitle("CPU", tint: Palette.cpu)
+                if !cores.isEmpty { Subtitle(cores.joined(separator: " · ")) }
             }
-            UsageBar(fraction: cpu?.total ?? 0, color: severity.color(or: .blue))
-            HStack {
-                Caption("P-cores \(percent(cpu?.performance))")
-                Spacer()
-                Caption("E-cores \(percent(cpu?.efficiency))")
-            }
+            Spacer(minLength: 8)
+            bigValue(cpu.map { percent($0.total) } ?? "–")
         }
     }
+
+    // MARK: Memory
 
     private var memorySection: some View {
         let memory = monitor.memory
-        let severity = Severity.memory(memory?.pressure ?? .unknown)
-        return VStack(alignment: .leading, spacing: 6) {
-            SectionHeader(symbol: "memorychip", title: "Memory", tint: .purple) {
-                Text(memory.map { "\(gigabytes($0.used)) / \(gigabytes($0.total)) GB" } ?? "–").font(.headline)
+        let used = memory.map { String(format: "%.1f", gigabytes($0.used)) } ?? "–"
+        let total = memory.map { " / \(Int(gigabytes($0.total).rounded())) GB" } ?? ""
+        return VStack(alignment: .leading, spacing: Metrics.innerSpacing) {
+            HStack(alignment: .lastTextBaseline) {
+                VStack(alignment: .leading, spacing: 1) {
+                    SectionTitle("Memory", tint: Palette.memory)
+                    if let swap = memory?.swapUsed {
+                        Subtitle("Swap \(String(format: "%.1f", gigabytes(swap))) GB")
+                    }
+                }
+                Spacer(minLength: 8)
+                Text(used).font(Typography.bigValue).tracking(Typography.bigValueTracking)
+                    + Text(total).font(Typography.unit).foregroundColor(Palette.sectionTitle)
             }
-            UsageBar(fraction: memory?.usedFraction ?? 0, color: severity.color(or: .purple))
-            HStack {
-                Caption("\(percent(memory?.usedFraction)) used")
-                Spacer()
-                StatusBadge(text: "Pressure \(memory?.pressure.title ?? "–")", color: severity.color(or: .green))
-                Spacer()
-                Caption("Swap \(memory?.swapUsed.map { gigabytes($0) + " GB" } ?? "N/A")")
+            UsageBar(fraction: memory?.usedFraction ?? 0, tint: Palette.memory)
+            if let pressure = memory?.pressure, pressure != .unknown {
+                StatusDot(text: "Pressure \(pressure.title.lowercased())",
+                          color: Severity.memory(pressure).statusColor)
             }
         }
     }
 
+    // MARK: Temperature
+
+    @ViewBuilder
     private var temperatureSection: some View {
         let temperature = monitor.temperature
         let thermal = monitor.thermalPressure
-        return VStack(alignment: .leading, spacing: 8) {
-            SectionHeader(symbol: "thermometer.medium", title: "Temperature", tint: .orange) {
-                StatusBadge(text: thermal.map { "Thermal \($0.title)" } ?? "Thermal N/A",
-                            color: Severity.thermal(thermal).color(or: .green))
-                    .help("macOS thermal pressure level")
-            }
-            Grid(alignment: .leading, horizontalSpacing: 8, verticalSpacing: 5) {
-                TemperatureRow(title: "CPU", value: temperature.cpu,
-                               detail: "P \(celsius(temperature.performanceCores)) · E \(celsius(temperature.efficiencyCores))")
-                TemperatureRow(title: "GPU", value: temperature.gpu, detail: nil)
-                TemperatureRow(title: "SoC die", value: temperature.soc, detail: nil)
-            }
-        }
-    }
+        // Unavailable sensors are dropped; pending ones keep their column with a placeholder.
+        let columns = [("CPU", temperature.cpu), ("GPU", temperature.gpu), ("SoC", temperature.soc)]
+            .filter { if case .unavailable = $0.1 { false } else { true } }
 
-    private var powerSection: some View {
-        let power = monitor.power
-        return VStack(alignment: .leading, spacing: 6) {
-            SectionHeader(symbol: "bolt.fill", title: "Power", tint: .yellow) {
-                Text(power?.systemWatts.map { String(format: "%.1f W", $0) } ?? (power == nil ? "–" : "N/A"))
-                    .font(.headline)
-                    .help("Whole-system power draw (SMC PSTR)")
-            }
-            HStack(spacing: 6) {
-                Image(systemName: "fan").foregroundStyle(.secondary)
-                if let power, !power.hasFans {
-                    Caption("Fanless")
-                } else if let fans = power?.fans, !fans.isEmpty {
-                    Caption(fans.map { "\(Int($0.rpm.rounded()))" }.joined(separator: " · ") + " rpm")
+        if !columns.isEmpty || thermal != nil {
+            VStack(alignment: .leading, spacing: Metrics.innerSpacing) {
+                HStack {
+                    SectionTitle("Temperature", tint: Palette.temperature)
                     Spacer()
-                    if let fraction = fanLoad(fans) { Caption("\(percent(fraction)) of max") }
-                } else {
-                    Caption(power == nil ? "–" : "N/A")
+                    if let thermal {
+                        StatusDot(text: thermal.stateTitle, color: Severity.thermal(thermal).statusColor)
+                            .help("macOS thermal state")
+                    }
+                }
+                if !columns.isEmpty {
+                    HStack(spacing: 0) {
+                        ForEach(columns, id: \.0) { name, value in
+                            temperatureColumn(name, value)
+                                .frame(width: Metrics.contentWidth / 3, alignment: .leading)
+                        }
+                        Spacer(minLength: 0)
+                    }
                 }
             }
         }
     }
+
+    private func temperatureColumn(_ name: String, _ value: TemperatureValue) -> some View {
+        let reading = value.reading
+        let average = reading.map { Int($0.average.rounded()) }
+        let maximum = reading.map { Int($0.maximum.rounded()) }
+        let text = average.map { "\($0)°" } ?? "–"
+        return VStack(alignment: .leading, spacing: 1) {
+            Text(text)
+                .font(Typography.mediumValue)
+                .foregroundColor(average.map { Severity.temperature(celsius: $0).color(or: .white) } ?? .white)
+            Subtitle(maximum.map { "\(name) · max \($0)°" } ?? name)
+                .help(reading.map { "Average of \($0.sensorCount) sensors" } ?? "")
+        }
+    }
+
+    // MARK: Power
+
+    @ViewBuilder
+    private var powerSection: some View {
+        let power = monitor.power
+        // Hidden only when this Mac reports neither power draw nor fans.
+        if !(power.map { $0.systemWatts == nil && !$0.hasFans } ?? false) {
+            let watts = power?.systemWatts.map { String(format: "%.1f W", $0) } ?? "–"
+            HStack(alignment: .lastTextBaseline) {
+                VStack(alignment: .leading, spacing: 1) {
+                    SectionTitle("Power", tint: Palette.power)
+                    if let fans = fanText(power) { Subtitle(fans) }
+                }
+                Spacer(minLength: 8)
+                Text(watts).font(Typography.mediumValue)
+                    .help("Whole-system power draw (SMC PSTR)")
+            }
+        }
+    }
+
+    private func fanText(_ power: PowerSample?) -> String? {
+        guard let power else { return nil }
+        guard power.hasFans else { return "Fans off" }
+        guard !power.fans.isEmpty else { return nil }
+        let fastest = power.fans.map(\.rpm).max() ?? 0
+        return fastest < 100 ? "Fans off" : "Fans \(Int(fastest.rounded()))\u{2009}rpm"
+    }
+
+    // MARK: Processes
 
     private var processSection: some View {
         let processes = monitor.processes
-        return VStack(alignment: .leading, spacing: 6) {
-            SectionHeader(symbol: "list.bullet.rectangle", title: "Top processes", tint: .teal) {
-                Caption("your processes")
-                    .help(processHelp(processes))
-            }
-            HStack(alignment: .top, spacing: 14) {
-                ProcessColumn(title: "CPU", rows: processes?.topCPU.map { ($0.name, $0.cpu.map { percent($0) } ?? "–") })
-                ProcessColumn(title: "Memory", rows: processes?.topMemory.map { ($0.name, megabytes($0.memory)) })
-            }
+        let rows: [(String, String)]? = switch processSort {
+        case .cpu: processes?.topCPU.map { (ProcessName.display($0.name), $0.cpu.map { percent($0) } ?? "–") }
+        case .memory: processes?.topMemory.map { (ProcessName.display($0.name), megabytes($0.memory)) }
         }
-    }
-
-    private var menuBarSection: some View {
-        VStack(alignment: .leading, spacing: 6) {
+        return VStack(alignment: .leading, spacing: Metrics.innerSpacing) {
             HStack {
-                Caption("SHOW IN MENU BAR")
+                SectionTitle("Top processes").help(processHelp(processes))
                 Spacer()
-                Picker("Refresh", selection: $preferences.menuBarRefreshSeconds) {
-                    Text("2 s").tag(2)
-                    Text("5 s").tag(5)
+                Picker("Sort", selection: Binding(
+                    get: { processSort },
+                    set: { newValue in withAnimation(.easeOut(duration: 0.2)) { processSort = newValue } }
+                )) {
+                    Text("CPU").tag(ProcessSort.cpu)
+                    Text("Memory").tag(ProcessSort.memory)
                 }
                 .pickerStyle(.segmented)
                 .labelsHidden()
-                .controlSize(.mini)
-                .frame(width: 80)
-                .help("Menu bar refresh interval. 5 s redraws the menu bar less often and uses less CPU.")
+                .controlSize(.small)
+                .fixedSize()
             }
-            HStack(spacing: 6) {
-                MetricChip(symbol: "cpu", title: "CPU", isOn: $preferences.showCPU)
-                MetricChip(symbol: "memorychip", title: "RAM", isOn: $preferences.showMemory)
-                MetricChip(symbol: "thermometer.medium", title: "CPU°", isOn: $preferences.showCPUTemperature)
-                MetricChip(symbol: "display", title: "GPU°", isOn: $preferences.showGPUTemperature)
-                MetricChip(symbol: "square.grid.3x3", title: "SoC°", isOn: $preferences.showSoCTemperature)
+            VStack(alignment: .leading, spacing: 4) {
+                ForEach(0..<3, id: \.self) { index in
+                    let row = rows.flatMap { index < $0.count ? $0[index] : nil }
+                    HStack(spacing: 12) {
+                        Text(row?.0 ?? "–").lineLimit(1).truncationMode(.tail)
+                        Spacer(minLength: 0)
+                        Text(row?.1 ?? "").foregroundStyle(Palette.sectionTitle)
+                    }
+                    .font(Typography.body)
+                }
             }
+            .id(processSort)
+            .transition(.opacity)
         }
     }
 
+    // MARK: Footer
+
     private var footer: some View {
-        VStack(alignment: .leading, spacing: 4) {
+        VStack(alignment: .leading, spacing: 9) {
+            Divider()
             HStack {
-                Toggle("Launch at login", isOn: Binding(
+                SectionTitle("Menu bar")
+                Spacer()
+                Button {
+                    preferences.menuBarRefreshSeconds = preferences.menuBarRefreshSeconds == 2 ? 5 : 2
+                } label: {
+                    Text("Refresh \(preferences.menuBarRefreshSeconds) s")
+                        .font(Typography.caption)
+                        .foregroundStyle(Palette.secondary)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .help("Menu bar refresh interval; click to switch. 5 s redraws the menu bar less often and uses less CPU.")
+            }
+            FlowLayout(spacing: 5) {
+                MetricPill(title: "CPU", isOn: $preferences.showCPU)
+                MetricPill(title: "RAM", isOn: $preferences.showMemory)
+                MetricPill(title: "CPU°", isOn: $preferences.showCPUTemperature)
+                MetricPill(title: "GPU°", isOn: $preferences.showGPUTemperature)
+                MetricPill(title: "SoC°", isOn: $preferences.showSoCTemperature)
+            }
+            HStack {
+                Toggle(isOn: Binding(
                     get: { preferences.launchAtLogin },
                     set: { preferences.setLaunchAtLogin($0) }
-                ))
+                )) {
+                    Text("Launch at login")
+                }
                 .toggleStyle(.checkbox)
+                .tint(Palette.accent)
                 Spacer()
                 Button("Quit") { NSApplication.shared.terminate(nil) }
                     .keyboardShortcut("q")
             }
             .controlSize(.small)
             if let message = preferences.loginItemMessage {
-                Caption(message).fixedSize(horizontal: false, vertical: true)
+                Subtitle(message).fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    // MARK: Formatting
+    // MARK: Helpers
 
-    private func percentValue(_ fraction: Double) -> Int {
-        Int((fraction * 100).rounded())
+    /// No `.contentTransition(.numericText())`: its blur is rasterised on the CPU every frame and was
+    /// the main cost of an open dashboard (~14 % of a core).
+    private func bigValue(_ text: String) -> Text {
+        Text(text).font(Typography.bigValue).tracking(Typography.bigValueTracking)
     }
 
-    private func percent(_ fraction: Double?) -> String {
-        fraction.map { "\(percentValue($0))%" } ?? "–"
+    private func percent(_ fraction: Double) -> String {
+        "\(Int((fraction * 100).rounded()))%"
     }
 
-    private func gigabytes(_ bytes: UInt64) -> String {
-        String(format: "%.1f", Double(bytes) / 1_073_741_824)
+    private func gigabytes(_ bytes: UInt64) -> Double {
+        Double(bytes) / 1_073_741_824
     }
 
     private func megabytes(_ bytes: UInt64) -> String {
@@ -179,174 +256,8 @@ struct DashboardView: View {
         return megabytes >= 1024 ? String(format: "%.1f GB", megabytes / 1024) : "\(Int(megabytes.rounded())) MB"
     }
 
-    private func fanLoad(_ fans: [FanReading]) -> Double? {
-        let fractions = fans.compactMap { fan in fan.maximumRPM.map { fan.rpm / $0 } }
-        return fractions.max()
-    }
-
     private func processHelp(_ processes: ProcessSample?) -> String {
         let hidden = processes.map { " (\($0.hiddenCount) hidden)" } ?? ""
-        return "System processes of other users\(hidden), e.g. WindowServer or fseventsd, are not visible without administrator rights."
-    }
-
-    private func celsius(_ value: TemperatureValue) -> String {
-        switch value {
-        case .pending: "–"
-        case .unavailable: "N/A"
-        case .reading(let reading): "\(Int(reading.average.rounded()))°"
-        }
-    }
-}
-
-// MARK: - Components
-
-private struct SectionHeader<Trailing: View>: View {
-    let symbol: String
-    let title: String
-    let tint: Color
-    @ViewBuilder let trailing: Trailing
-
-    var body: some View {
-        HStack(spacing: 6) {
-            Image(systemName: symbol)
-                .foregroundStyle(tint)
-                .frame(width: 18)
-            Text(title).font(.headline)
-            Spacer()
-            trailing
-        }
-    }
-}
-
-private struct Caption: View {
-    let text: String
-
-    init(_ text: String) { self.text = text }
-
-    var body: some View {
-        Text(text).font(.caption).foregroundStyle(.secondary)
-    }
-}
-
-/// A plain capsule bar: always coloured (system progress bars turn grey in an inactive popover)
-/// and cheaper to draw.
-private struct UsageBar: View {
-    let fraction: Double
-    let color: Color
-
-    var body: some View {
-        GeometryReader { geometry in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.primary.opacity(0.1))
-                Capsule()
-                    .fill(color.gradient)
-                    .frame(width: geometry.size.width * min(max(fraction, 0), 1))
-            }
-        }
-        .frame(height: 6)
-    }
-}
-
-private struct StatusBadge: View {
-    let text: String
-    let color: Color
-
-    var body: some View {
-        HStack(spacing: 4) {
-            Circle().fill(color).frame(width: 6, height: 6)
-            Text(text).font(.caption).foregroundStyle(color)
-        }
-    }
-}
-
-/// One temperature line in the grid; unavailable sensors show N/A with the reason underneath.
-private struct TemperatureRow: View {
-    let title: String
-    let value: TemperatureValue
-    let detail: String?
-
-    var body: some View {
-        GridRow {
-            Text(title)
-            Text(detail ?? "")
-                .font(.caption)
-                .foregroundStyle(.secondary)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            switch value {
-            case .pending:
-                Text("")
-                Text("–").gridColumnAlignment(.trailing)
-            case .unavailable:
-                Text("")
-                Text("N/A").foregroundStyle(.secondary).gridColumnAlignment(.trailing)
-            case .reading(let reading):
-                let maximum = Int(reading.maximum.rounded())
-                Text("max \(maximum)°")
-                    .font(.caption)
-                    .foregroundStyle(Severity.temperature(celsius: maximum).color(or: .secondary))
-                    .help("Hottest of \(reading.sensorCount) sensors")
-                let average = Int(reading.average.rounded())
-                Text("\(average)°C")
-                    .fontWeight(.medium)
-                    .foregroundStyle(Severity.temperature(celsius: average).color(or: .primary))
-                    .gridColumnAlignment(.trailing)
-            }
-        }
-        if case .unavailable(let reason) = value {
-            GridRow {
-                Caption(reason)
-                    .fixedSize(horizontal: false, vertical: true)
-                    .gridCellColumns(4)
-            }
-        }
-    }
-}
-
-/// Three "name … value" rows; "–" placeholders until the first sample arrives.
-private struct ProcessColumn: View {
-    let title: String
-    let rows: [(String, String)]?
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 3) {
-            Caption(title)
-            ForEach(0..<3, id: \.self) { index in
-                let row = rows.flatMap { index < $0.count ? $0[index] : nil }
-                HStack(spacing: 4) {
-                    Text(row?.0 ?? "–").lineLimit(1).truncationMode(.middle)
-                    Spacer(minLength: 2)
-                    Text(row?.1 ?? "").foregroundStyle(.secondary)
-                }
-                .font(.caption)
-            }
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-}
-
-/// Compact on/off tile for a menu bar metric.
-private struct MetricChip: View {
-    let symbol: String
-    let title: String
-    @Binding var isOn: Bool
-
-    var body: some View {
-        Button {
-            isOn.toggle()
-        } label: {
-            VStack(spacing: 3) {
-                Image(systemName: symbol).font(.system(size: 12, weight: .medium))
-                Text(title).font(.caption2).lineLimit(1)
-            }
-            .frame(maxWidth: .infinity, minHeight: 38)
-            .foregroundStyle(isOn ? Color.accentColor : Color.secondary)
-            .background(
-                RoundedRectangle(cornerRadius: 7)
-                    .fill(isOn ? Color.accentColor.opacity(0.16) : Color.primary.opacity(0.05))
-            )
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .help(isOn ? "Hide \(title) from the menu bar" : "Show \(title) in the menu bar")
+        return "Only your processes: system processes of other users\(hidden), e.g. WindowServer, are not visible without administrator rights."
     }
 }

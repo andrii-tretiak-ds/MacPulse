@@ -12,6 +12,16 @@ enum ThermalPressure: UInt64, Sendable {
         case .sleeping: "Sleeping"
         }
     }
+
+    /// The equivalent `ProcessInfo.ThermalState` name, as shown in the dashboard.
+    var stateTitle: String {
+        switch self {
+        case .nominal: "Nominal"
+        case .moderate: "Fair"
+        case .heavy: "Serious"
+        case .trapping, .sleeping: "Critical"
+        }
+    }
 }
 
 /// macOS thermal pressure (`OSThermalPressureLevel`), event-driven via the
