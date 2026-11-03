@@ -33,13 +33,30 @@ enum Severity {
         }
     }
 
-    /// Menu bar colour. `labelColor` resolves against the menu bar's own appearance, so normal
-    /// values follow light/dark menu bars exactly like system items.
-    var nsColor: NSColor {
+    /// Menu bar colour, or nil for normal values so the status bar button picks its own title
+    /// colour. Any explicit colour, even `labelColor`, stops macOS from dimming the item on the
+    /// menu bar of an inactive display.
+    var menuBarColor: NSColor? {
         switch self {
-        case .normal: .labelColor
-        case .high: .systemOrange
-        case .critical: .systemRed
+        case .normal: nil
+        case .high: Self.menuBarTint(.systemOrange)
+        case .critical: Self.menuBarTint(.systemRed)
+        }
+    }
+
+    /// The copy of a status item on an inactive display's menu bar is drawn with a non-vibrant
+    /// appearance (`darkAqua`/`aqua`) instead of the menu bar's vibrant one, and composited with
+    /// plus-lighter (dark) or plus-darker (light) blending, so pulling the colour towards black or
+    /// white dims it there just like the system's own items.
+    private static func menuBarTint(_ color: NSColor) -> NSColor {
+        NSColor(name: nil) { appearance in
+            switch appearance.name {
+            case .vibrantDark, .vibrantLight, .accessibilityHighContrastVibrantDark, .accessibilityHighContrastVibrantLight:
+                return color
+            default:
+                let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
+                return color.blended(withFraction: 0.6, of: dark ? .black : .white) ?? color
+            }
         }
     }
 

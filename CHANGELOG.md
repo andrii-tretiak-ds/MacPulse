@@ -6,6 +6,17 @@ All notable changes to MacPulse are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.1] - 2026-11-03
+
+### Changed
+
+- The dashboard opens instantly and fades out when it closes.
+
+### Fixed
+
+- The menu bar item now dims on an inactive display's menu bar like the system items; orange and
+  red warnings dim too.
+
 ## [1.0.0] - 2026-11-02
 
 First public release.
@@ -26,5 +37,6 @@ First public release.
 - Dashboard without animations: an open dashboard uses under 1 % of one core, down from ~14 % with
   rolling-digit transitions.
 
-[Unreleased]: https://github.com/andrii-tretiak-ds/MacPulse/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/andrii-tretiak-ds/MacPulse/compare/v1.0.1...HEAD
+[1.0.1]: https://github.com/andrii-tretiak-ds/MacPulse/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/andrii-tretiak-ds/MacPulse/releases/tag/v1.0.0

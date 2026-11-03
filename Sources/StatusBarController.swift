@@ -25,12 +25,15 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     private var outsideClickMonitor: Any?
     private var occlusionObserver: NSObjectProtocol?
     private var itemVisible = true
+    private var isFadingOut = false
 
     init(monitor: SystemMonitor) {
         self.monitor = monitor
         super.init()
 
         popover.behavior = .transient
+        // Opens instantly; closing fades out instead (see `popoverShouldClose`).
+        popover.animates = false
         // The dashboard is designed dark-only; this keeps the popover chrome dark too.
         popover.appearance = NSAppearance(named: .darkAqua)
         // No arrow, like the system menu bar panels (Control Center, Wi-Fi) since macOS 26: the arrow
@@ -98,6 +101,36 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.popover.performClose(nil) }
         }
+    }
+
+    /// Every close request (outside click, the status item, `.transient`) lands here: fade the
+    /// popover out first, then close it for real. `close()` does not consult the delegate.
+    func popoverShouldClose(_ popover: NSPopover) -> Bool {
+        fadeOutAndClose()
+        return false
+    }
+
+    private func fadeOutAndClose() {
+        guard !isFadingOut else { return }
+        guard let window = popover.contentViewController?.view.window else {
+            popover.close()
+            return
+        }
+        isFadingOut = true
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.18
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            window.animator().alphaValue = 0
+        } completionHandler: { [weak self] in
+            MainActor.assumeIsolated { self?.finishFadeOut() }
+        }
+    }
+
+    private func finishFadeOut() {
+        let window = popover.contentViewController?.view.window
+        popover.close()
+        window?.alphaValue = 1
+        isFadingOut = false
     }
 
     func popoverWillShow(_ notification: Notification) {
@@ -205,7 +238,9 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
     }
 
     private func text(_ string: String, _ severity: Severity) -> NSAttributedString {
-        NSAttributedString(string: string, attributes: [.font: font, .foregroundColor: severity.nsColor])
+        var attributes: [NSAttributedString.Key: Any] = [.font: font]
+        if let color = severity.menuBarColor { attributes[.foregroundColor] = color }
+        return NSAttributedString(string: string, attributes: attributes)
     }
 
     /// Pads to two digits with a figure space (same width as a digit) so values keep their

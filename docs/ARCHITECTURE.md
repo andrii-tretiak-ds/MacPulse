@@ -71,8 +71,11 @@ The item is an `NSStatusItem` with an attributed title, not a SwiftUI `MenuBarEx
 `MenuBarExtra` renders its label as a monochrome template, which drops the warning colours, and it
 re-renders a SwiftUI scene on every update.
 
-- Text is `monospacedDigitSystemFont(12, .semibold)`. Normal values use `labelColor`, so they follow
-  light and dark menu bars like system items. Warnings use `systemOrange` / `systemRed`.
+- Text is `monospacedDigitSystemFont(12, .semibold)`. Normal values carry no colour, so the button
+  uses its own title colour: it follows light and dark menu bars and dims on an inactive display like
+  system items. Any explicit colour, even `labelColor`, would stay bright there. Warnings use
+  `systemOrange` / `systemRed` through a dynamic colour that darkens in the non-vibrant appearance
+  macOS uses to draw the copy of the item on an inactive display's menu bar.
 - Single-digit values are padded with a figure space (U+2007), so digits don't move between 9 and 10.
 - The item gets a **fixed width**, computed once for the widest possible values (100 %, total RAM,
   100°) and recomputed only when the set of visible metrics changes. With a variable width every
@@ -83,7 +86,7 @@ re-renders a SwiftUI scene on every update.
 
 ## Dashboard
 
-- Shown in an `NSPopover` (`.transient`) hosting `DashboardView` in an `NSHostingController`. The
+- Shown in an `NSPopover` (`.transient`, `animates = false`, so it opens instantly) hosting `DashboardView` in an `NSHostingController`. The
   hosting controller is created on every open and released on close, so the SwiftUI hierarchy
   doesn't stay in memory while only the menu bar is used.
 - The popover is forced to `darkAqua`. Its arrow is hidden (see [Private APIs](#private-apis)),
@@ -91,10 +94,13 @@ re-renders a SwiftUI scene on every update.
 - An accessory (no Dock icon) app isn't always allowed to activate on macOS 14+, and then a
   transient popover never sees outside clicks. A global mouse-down monitor, which needs no
   permission, closes it reliably.
+- Every close request goes through `popoverShouldClose`, which returns `false`, fades the popover
+  window's alpha out over 0.18 s and then calls `close()` (which doesn't consult the delegate).
 - **No animations.** SwiftUI inside a popover renders through Core Graphics on the CPU. Rolling-digit
   transitions (`.contentTransition(.numericText())`) blurred every frame on the CPU and kept an
   open dashboard at ~14 % of a core. Without animations it is under 1 %. Values update instantly. The
-  only animation left is the cross-fade when switching the process list.
+  only animations left are the cross-fade when switching the process list and the window fade on
+  close, which Core Animation composites without re-rendering SwiftUI.
 - Colours live in `Theme.swift`. `Palette.accent` is the main accent. Each section has one tint used
   only for its title and bar. Green, yellow and red are reserved for status and warnings.
 
