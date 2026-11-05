@@ -234,6 +234,18 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
                        description: "\(name) temperature \(value) °C")
             }
         }
+        // Any coloured run stops macOS from dimming the uncoloured ones on an inactive display,
+        // so in a mixed title the normal values need an explicit colour too.
+        let range = NSRange(location: 0, length: title.length)
+        var hasColour = false
+        title.enumerateAttribute(.foregroundColor, in: range) { value, _, stop in
+            if value != nil { hasColour = true; stop.pointee = true }
+        }
+        if hasColour {
+            title.enumerateAttribute(.foregroundColor, in: range) { value, runRange, _ in
+                if value == nil { title.addAttribute(.foregroundColor, value: Severity.menuBarNormal, range: runRange) }
+            }
+        }
         return (title, descriptions)
     }
 

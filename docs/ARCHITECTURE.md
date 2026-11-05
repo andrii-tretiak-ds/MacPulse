@@ -75,7 +75,10 @@ re-renders a SwiftUI scene on every update.
   uses its own title colour: it follows light and dark menu bars and dims on an inactive display like
   system items. Any explicit colour, even `labelColor`, would stay bright there. Warnings use
   `systemOrange` / `systemRed` through a dynamic colour that darkens in the non-vibrant appearance
-  macOS uses to draw the copy of the item on an inactive display's menu bar.
+  macOS uses to draw the copy of the item on an inactive display's menu bar. A coloured run also
+  stops macOS from dimming the uncoloured runs of the same title, so while any value is a warning
+  the normal ones get `Severity.menuBarNormal` (`labelColor` on the vibrant menu bar, the system's
+  dimmed grey on an inactive one).
 - Single-digit values are padded with a figure space (U+2007), so digits don't move between 9 and 10.
 - The item gets a **fixed width**, computed once for the widest possible values (100 %, total RAM,
   100°) and recomputed only when the set of visible metrics changes. With a variable width every

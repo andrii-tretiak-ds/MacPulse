@@ -44,18 +44,31 @@ enum Severity {
         }
     }
 
+    /// Stand-in for the button's own title colour, used for normal values only when the title also
+    /// carries a warning colour: once any run of an attributed title has a colour, AppKit draws the
+    /// runs without one at full label brightness on an inactive display instead of dimming them.
+    /// Matches the system's dimmed title there (25 % white on dark, 75 % on light).
+    static let menuBarNormal = menuBarColor(vibrant: .labelColor) { dark in
+        NSColor(white: dark ? 0.25 : 0.75, alpha: 1)
+    }
+
     /// The copy of a status item on an inactive display's menu bar is drawn with a non-vibrant
     /// appearance (`darkAqua`/`aqua`) instead of the menu bar's vibrant one, and composited with
     /// plus-lighter (dark) or plus-darker (light) blending, so pulling the colour towards black or
     /// white dims it there just like the system's own items.
     private static func menuBarTint(_ color: NSColor) -> NSColor {
+        menuBarColor(vibrant: color) { dark in
+            color.blended(withFraction: 0.6, of: dark ? .black : .white) ?? color
+        }
+    }
+
+    private static func menuBarColor(vibrant: NSColor, dimmed: @escaping @Sendable (_ dark: Bool) -> NSColor) -> NSColor {
         NSColor(name: nil) { appearance in
             switch appearance.name {
             case .vibrantDark, .vibrantLight, .accessibilityHighContrastVibrantDark, .accessibilityHighContrastVibrantLight:
-                return color
+                return vibrant
             default:
-                let dark = appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua
-                return color.blended(withFraction: 0.6, of: dark ? .black : .white) ?? color
+                return dimmed(appearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua)
             }
         }
     }

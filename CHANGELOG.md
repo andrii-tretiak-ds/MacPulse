@@ -6,6 +6,13 @@ All notable changes to MacPulse are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.0.2] - 2026-11-05
+
+### Fixed
+
+- On an inactive display's menu bar, normal values now dim even while another value shows an orange
+  or red warning (for example, the CPU % stayed bright when memory was under pressure).
+
 ## [1.0.1] - 2026-11-03
 
 ### Changed
@@ -37,6 +44,7 @@ First public release.
 - Dashboard without animations: an open dashboard uses under 1 % of one core, down from ~14 % with
   rolling-digit transitions.
 
-[Unreleased]: https://github.com/andrii-tretiak-ds/MacPulse/compare/v1.0.1...HEAD
+[Unreleased]: https://github.com/andrii-tretiak-ds/MacPulse/compare/v1.0.2...HEAD
+[1.0.2]: https://github.com/andrii-tretiak-ds/MacPulse/compare/v1.0.1...v1.0.2
 [1.0.1]: https://github.com/andrii-tretiak-ds/MacPulse/compare/v1.0.0...v1.0.1
 [1.0.0]: https://github.com/andrii-tretiak-ds/MacPulse/releases/tag/v1.0.0
