@@ -1,14 +1,15 @@
 import AppKit
 import SwiftUI
 
-/// The menu bar item: plain text such as "10% · 19 GB · 39°" on the system menu bar background,
-/// where values switch from the native menu bar colour to orange/red only when they are high.
-/// Clicking it opens the dashboard in a popover.
+/// The menu bar item: SF Symbols plus values, such as "[cpu] 10%  [memory chip] 19 GB  [thermometer] 48°",
+/// on the system menu bar background. Values switch from the native menu bar colour to orange/red
+/// only when they are high; icons always keep the native colour.
+/// Clicking it opens the dashboard in a widget-style panel below the item.
 ///
 /// AppKit rather than `MenuBarExtra`, because MenuBarExtra renders its label as a monochrome
 /// template and drops all colours.
 @MainActor
-final class StatusBarController: NSObject, NSPopoverDelegate {
+final class StatusBarController: NSObject {
     /// Everything the title depends on; the title is rebuilt only when this changes.
     private struct Content: Equatable {
         var summary: MenuBarSummary
@@ -19,10 +20,12 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
 
     private let monitor: SystemMonitor
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let popover = NSPopover()
+    private let panel = DashboardPanel()
+    private var hostingView: DashboardHostingView<DashboardView>?
     private let font = NSFont.monospacedDigitSystemFont(ofSize: 12, weight: .semibold)
     private var content: Content?
     private var outsideClickMonitor: Any?
+    private var spaceObserver: NSObjectProtocol?
     private var occlusionObserver: NSObjectProtocol?
     private var itemVisible = true
     private var isFadingOut = false
@@ -31,22 +34,11 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         self.monitor = monitor
         super.init()
 
-        popover.behavior = .transient
-        // Opens instantly; closing fades out instead (see `popoverShouldClose`).
-        popover.animates = false
-        // The dashboard is designed dark-only; this keeps the popover chrome dark too.
-        popover.appearance = NSAppearance(named: .darkAqua)
-        // No arrow, like the system menu bar panels (Control Center, Wi-Fi) since macOS 26: the arrow
-        // is drawn by the popover's Liquid Glass, which stays light grey next to the dark dashboard.
-        // Private key, so only set when the popover still understands it.
-        if popover.responds(to: NSSelectorFromString("setShouldHideAnchor:")) {
-            popover.setValue(true, forKey: "shouldHideAnchor")
-        }
-        popover.delegate = self
+        panel.onCancel = { [weak self] in self?.closeDashboard() }
 
         if let button = statusItem.button {
             button.target = self
-            button.action = #selector(togglePopover(_:))
+            button.action = #selector(toggleDashboard(_:))
         }
         monitor.onMenuBarChange = { [weak self] in self?.update() }
         observeVisibility()
@@ -73,75 +65,105 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         if visible { update() }
     }
 
-    // MARK: Popover
+    // MARK: Dashboard
 
-    @objc private func togglePopover(_ sender: Any?) {
-        if popover.isShown {
-            popover.performClose(sender)
-            return
-        }
-        guard let button = statusItem.button else { return }
-        // An accessory app must activate, or the transient popover never becomes key and
-        // does not close when clicking elsewhere.
-        if #available(macOS 14, *) {
-            NSApp.activate()
+    private var isDashboardOpen: Bool { hostingView != nil }
+
+    @objc private func toggleDashboard(_ sender: Any?) {
+        // A click during the close fade reopens it.
+        if isDashboardOpen, !isFadingOut {
+            closeDashboard()
         } else {
-            NSApp.activate(ignoringOtherApps: true)
+            openDashboard()
         }
+    }
+
+    private func openDashboard() {
+        guard let button = statusItem.button, button.window != nil else { return }
+        if isFadingOut { finishFadeOut() }
         // Created per opening and released on close, so the SwiftUI hierarchy (~15 MB) does not
         // stay resident while only the menu bar item is visible.
-        let hosting = NSHostingController(rootView: DashboardView(monitor: monitor, preferences: monitor.preferences))
-        hosting.sizingOptions = .preferredContentSize
-        popover.contentViewController = hosting
-        popover.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
-        // macOS 14+ may decline the activation request, and then `.transient` never sees the outside
-        // click. A global monitor (no permission needed for mouse events) closes it reliably.
+        let dashboard = DashboardView(monitor: monitor, preferences: monitor.preferences)
+        let hosting = DashboardHostingView(rootView: dashboard)
+        // Only the intrinsic size: the panel is resized to it explicitly, top edge fixed.
+        hosting.sizingOptions = [.intrinsicContentSize]
+        hosting.onSizeChange = { [weak self] size in self?.resizePanel(to: size) }
+        hostingView = hosting
+        panel.contentView = hosting
+
+        monitor.setDashboardVisible(true)
+        resizePanel(to: hosting.intrinsicContentSize)
+        panel.alphaValue = 1
+        panel.makeKeyAndOrderFront(nil)
+        // The pressed look of system menu bar items while their panel is open. Deferred because the
+        // button resets its highlight when the click that opened the panel finishes tracking.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isDashboardOpen, !self.isFadingOut else { return }
+            self.statusItem.button?.highlight(true)
+        }
+
+        // Clicks in other apps, the desktop or other menu bar items close the panel (a global monitor
+        // needs no permission for mouse events). Clicks on this item go through `toggleDashboard`.
         outsideClickMonitor = NSEvent.addGlobalMonitorForEvents(
             matching: [.leftMouseDown, .rightMouseDown, .otherMouseDown]
         ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.popover.performClose(nil) }
+            MainActor.assumeIsolated { self?.closeDashboard() }
+        }
+        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
+            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.closeDashboard() }
         }
     }
 
-    /// Every close request (outside click, the status item, `.transient`) lands here: fade the
-    /// popover out first, then close it for real. `close()` does not consult the delegate.
-    func popoverShouldClose(_ popover: NSPopover) -> Bool {
-        fadeOutAndClose()
-        return false
+    /// Keeps the panel's top edge just below the menu bar, centred under the item and inside the
+    /// screen, whatever height the dashboard currently needs.
+    private func resizePanel(to size: CGSize) {
+        guard isDashboardOpen, size.width > 0, size.height > 0,
+              let button = statusItem.button, let barWindow = button.window else { return }
+        let item = barWindow.convertToScreen(button.convert(button.bounds, to: nil))
+        let screen = barWindow.screen?.visibleFrame ?? NSScreen.main?.visibleFrame ?? item
+        let margin: CGFloat = 8
+        let x = min(max(item.midX - size.width / 2, screen.minX + margin), screen.maxX - size.width - margin)
+        let top = min(barWindow.frame.minY, screen.maxY) - 5
+        let frame = NSRect(x: x.rounded(), y: (top - size.height).rounded(),
+                           width: ceil(size.width), height: ceil(size.height))
+        guard frame != panel.frame else { return }
+        panel.setFrame(frame, display: true)
+        // The shadow follows the drawn rounded shape, which only exists after the content draws.
+        DispatchQueue.main.async { [weak self] in self?.panel.invalidateShadow() }
     }
 
-    private func fadeOutAndClose() {
-        guard !isFadingOut else { return }
-        guard let window = popover.contentViewController?.view.window else {
-            popover.close()
-            return
-        }
+    /// Fades the panel out, then releases the dashboard.
+    private func closeDashboard() {
+        guard isDashboardOpen, !isFadingOut else { return }
+        stopObservingOutside()
+        statusItem.button?.highlight(false)
+        monitor.setDashboardVisible(false)
         isFadingOut = true
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.18
             context.timingFunction = CAMediaTimingFunction(name: .easeOut)
-            window.animator().alphaValue = 0
+            panel.animator().alphaValue = 0
         } completionHandler: { [weak self] in
             MainActor.assumeIsolated { self?.finishFadeOut() }
         }
     }
 
     private func finishFadeOut() {
-        let window = popover.contentViewController?.view.window
-        popover.close()
-        window?.alphaValue = 1
+        guard isFadingOut else { return }
         isFadingOut = false
+        panel.orderOut(nil)
+        panel.contentView = nil
+        hostingView = nil
+        panel.alphaValue = 1
     }
 
-    func popoverWillShow(_ notification: Notification) {
-        monitor.setDashboardVisible(true)
-    }
-
-    func popoverDidClose(_ notification: Notification) {
-        monitor.setDashboardVisible(false)
-        popover.contentViewController = nil
+    private func stopObservingOutside() {
         if let outsideClickMonitor { NSEvent.removeMonitor(outsideClickMonitor) }
         outsideClickMonitor = nil
+        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
+        spaceObserver = nil
     }
 
     // MARK: Title
@@ -200,19 +222,27 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         let title = NSMutableAttributedString()
         var descriptions: [String] = []
 
+        /// Starts a metric group: a gap after the previous one, then the group's icon.
+        func startGroup(_ symbol: String) {
+            if title.length > 0 { title.append(text(Self.groupGap, .normal)) }
+            title.append(icon(symbol))
+        }
+
         func append(_ value: String, severity: Severity, description: String) {
-            if title.length > 0 { title.append(text(" · ", .normal)) }
+            title.append(text(" ", .normal))
             title.append(text(value, severity))
             descriptions.append(description)
         }
 
         if visibility.cpu {
+            startGroup("cpu")
             let percent = summary.cpuPercent
             append("\(Self.padded(percent))%",
                    severity: percent.map { Severity.cpu(percent: $0) } ?? .normal,
                    description: "CPU usage \(percent.map { "\($0)%" } ?? "–")")
         }
         if visibility.memory {
+            startGroup("memorychip")
             let used = summary.memoryUsedGB
             append("\(Self.padded(used)) GB",
                    severity: Severity.memory(summary.memoryPressure),
@@ -223,6 +253,8 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
             (visibility.gpuTemperature, summary.gpuTemperature, "GPU"),
             (visibility.socTemperature, summary.socTemperature, "SoC die"),
         ]
+        // All visible temperatures share one thermometer; the tooltip names each of them.
+        if temperatures.contains(where: \.0) { startGroup("thermometer.medium") }
         for (visible, temperature, name) in temperatures where visible {
             switch temperature {
             case .pending:
@@ -254,6 +286,24 @@ final class StatusBarController: NSObject, NSPopoverDelegate {
         if let color = severity.menuBarColor { attributes[.foregroundColor] = color }
         return NSAttributedString(string: string, attributes: attributes)
     }
+
+    /// An SF Symbol sized and centred on the title's cap height. Template symbols in a text attachment
+    /// are tinted with the run's text colour, so they dim on inactive displays exactly like the text.
+    private func icon(_ name: String) -> NSAttributedString {
+        let configuration = NSImage.SymbolConfiguration(pointSize: font.pointSize, weight: .medium)
+        guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil)?
+            .withSymbolConfiguration(configuration) else { return NSAttributedString() }
+        let attachment = NSTextAttachment()
+        attachment.image = image
+        attachment.bounds = CGRect(x: 0, y: ((font.capHeight - image.size.height) / 2).rounded(),
+                                   width: image.size.width, height: image.size.height)
+        let icon = NSMutableAttributedString(attachment: attachment)
+        icon.addAttribute(.font, value: font, range: NSRange(location: 0, length: icon.length))
+        return icon
+    }
+
+    /// Space between metric groups (an en space plus a regular one).
+    private static let groupGap = "\u{2002} "
 
     /// Pads to two digits with a figure space (same width as a digit) so values keep their
     /// position as they move between 9 and 10.

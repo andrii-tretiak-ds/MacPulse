@@ -18,7 +18,11 @@ final class Preferences: ObservableObject {
     @Published var showCPUTemperature: Bool { didSet { store(showCPUTemperature, Key.showCPUTemperature) } }
     @Published var showGPUTemperature: Bool { didSet { store(showGPUTemperature, Key.showGPUTemperature) } }
     @Published var showSoCTemperature: Bool { didSet { store(showSoCTemperature, Key.showSoCTemperature) } }
-    /// How often the menu bar CPU/RAM values refresh: 2 or 5 s. The dashboard always uses 2 s.
+    /// Menu bar refresh intervals offered in Settings.
+    static let refreshOptions = [1, 2, 5, 10]
+
+    /// How often the menu bar CPU/RAM values refresh, one of `refreshOptions`. The dashboard always
+    /// uses 2 s.
     @Published var menuBarRefreshSeconds: Int {
         didSet {
             defaults.set(menuBarRefreshSeconds, forKey: Key.menuBarRefreshSeconds)
@@ -46,7 +50,8 @@ final class Preferences: ObservableObject {
         showCPUTemperature = defaults.bool(forKey: Key.showCPUTemperature)
         showGPUTemperature = defaults.bool(forKey: Key.showGPUTemperature)
         showSoCTemperature = defaults.bool(forKey: Key.showSoCTemperature)
-        menuBarRefreshSeconds = defaults.integer(forKey: Key.menuBarRefreshSeconds) == 5 ? 5 : 2
+        let refresh = defaults.integer(forKey: Key.menuBarRefreshSeconds)
+        menuBarRefreshSeconds = Self.refreshOptions.contains(refresh) ? refresh : 2
         refreshLoginItem()
     }
 

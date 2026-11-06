@@ -116,6 +116,6 @@ Temperature values turn yellow (dashboard) / orange (menu bar) from **85 °C** a
 | State | CPU + RAM | Temperatures | Power, fans, processes |
 |---|---|---|---|
 | Dashboard open | every 2 s | every 5 s (CPU, GPU, SoC) | power and fans every 5 s, processes every 2 s |
-| Menu bar only | every 2 or 5 s (your setting), if CPU or RAM is shown | every 10 s, only the families shown in the menu bar | off |
+| Menu bar only | every 1, 2, 5 or 10 s (your setting), if CPU or RAM is shown | every 10 s, only the families shown in the menu bar | off |
 | Item hidden (full screen, notch overflow, auto-hidden menu bar) | off | off | off |
 | Sleep, display sleep, screen locked, fast user switching | off | off | off |

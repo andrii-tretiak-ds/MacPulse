@@ -2,18 +2,26 @@ import SwiftUI
 
 // MARK: - Text
 
-/// Small grey section name.
+/// Small grey section name with an optional SF Symbol, like the section headers in System Settings.
 struct SectionTitle: View {
     let text: String
-    let tint: Color
+    let symbol: String?
 
-    init(_ text: String, tint: Color = Palette.sectionTitle) {
+    init(_ text: String, symbol: String? = nil) {
         self.text = text
-        self.tint = tint
+        self.symbol = symbol
     }
 
     var body: some View {
-        Text(text).font(Typography.sectionTitle).foregroundStyle(tint)
+        HStack(spacing: 5) {
+            if let symbol {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: 14)
+            }
+            Text(text).font(Typography.sectionTitle)
+        }
+        .foregroundStyle(Palette.sectionTitle)
     }
 }
 
@@ -47,7 +55,7 @@ struct StatusDot: View {
 /// (up to 120 Hz) after each 2 s sample, which was most of the dashboard's CPU cost.
 struct UsageBar: View {
     let fraction: Double
-    var tint: Color = Palette.accent
+    var tint: Color = Palette.positive
 
     var body: some View {
         GeometryReader { geometry in
@@ -64,60 +72,128 @@ struct UsageBar: View {
 
 // MARK: - Controls
 
-/// On/off capsule for a menu bar metric, filled with the accent when on (like Control Center).
-struct MetricPill: View {
-    let title: String
+/// On/off switch drawn like the system one, lime when on: SwiftUI's `.switch` style ignores
+/// `.tint` on older macOS and would fall back to the blue accent.
+struct StatusSwitch: View {
     @Binding var isOn: Bool
 
     var body: some View {
         Button {
-            isOn.toggle()
+            withAnimation(.easeOut(duration: 0.15)) { isOn.toggle() }
         } label: {
-            Text(title)
-                .font(.system(size: 11, weight: .medium))
-                .foregroundStyle(isOn ? Color.white : Palette.sectionTitle)
-                .padding(.horizontal, 9)
-                .frame(height: 22)
-                .background(Capsule().fill(isOn ? Palette.accent : Palette.pillOff))
+            Capsule()
+                .fill(isOn ? Palette.positive : Palette.switchOff)
+                .frame(width: 38, height: 22)
+                .overlay(alignment: isOn ? .trailing : .leading) {
+                    Circle()
+                        .fill(.white)
+                        .shadow(color: .black.opacity(0.25), radius: 1, y: 1)
+                        .padding(2)
+                }
                 .contentShape(Capsule())
         }
         .buttonStyle(.plain)
-        .help(isOn ? "Hide \(title) from the menu bar" : "Show \(title) in the menu bar")
+        .accessibilityAddTraits(isOn ? [.isSelected] : [])
     }
 }
 
-// MARK: - Layout
+/// Grey segmented control: the selected segment is a lighter grey, never the blue accent.
+struct GreySegmented<Value: Hashable>: View {
+    let options: [(title: String, value: Value)]
+    @Binding var selection: Value
+    var fillsWidth = false
+    var height: CGFloat = 24
 
-/// Left-to-right layout that wraps to a new row when the next view does not fit.
-struct FlowLayout: Layout {
-    var spacing: CGFloat = 6
-
-    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
-        arrange(width: proposal.width ?? .infinity, subviews).size
-    }
-
-    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
-        let positions = arrange(width: bounds.width, subviews).positions
-        for (subview, position) in zip(subviews, positions) {
-            subview.place(at: CGPoint(x: bounds.minX + position.x, y: bounds.minY + position.y), proposal: .unspecified)
-        }
-    }
-
-    private func arrange(width: CGFloat, _ subviews: Subviews) -> (positions: [CGPoint], size: CGSize) {
-        var positions: [CGPoint] = []
-        var x: CGFloat = 0, y: CGFloat = 0, rowHeight: CGFloat = 0, maxX: CGFloat = 0
-        for subview in subviews {
-            let size = subview.sizeThatFits(.unspecified)
-            if x > 0, x + size.width > width {
-                x = 0
-                y += rowHeight + spacing
-                rowHeight = 0
+    var body: some View {
+        HStack(spacing: 2) {
+            ForEach(options, id: \.value) { option in
+                let selected = option.value == selection
+                Button {
+                    selection = option.value
+                } label: {
+                    Text(option.title)
+                        .font(.system(size: 12, weight: selected ? .semibold : .regular).monospacedDigit())
+                        .foregroundStyle(selected ? Color.white : Palette.sectionTitle)
+                        .padding(.horizontal, 10)
+                        .frame(maxWidth: fillsWidth ? .infinity : nil)
+                        .frame(height: height - 4)
+                        .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .fill(selected ? Palette.controlSelected : .clear))
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
             }
-            positions.append(CGPoint(x: x, y: y))
-            x += size.width + spacing
-            rowHeight = max(rowHeight, size.height)
-            maxX = max(maxX, x - spacing)
         }
-        return (positions, CGSize(width: maxX, height: y + rowHeight))
+        .padding(2)
+        .background(RoundedRectangle(cornerRadius: 8, style: .continuous).fill(Palette.group))
+    }
+}
+
+/// Rounded tile with the first letter of a process name, in one of the muted badge colours. The
+/// colour is derived from the name, so a process keeps its colour between samples.
+struct ProcessBadge: View {
+    let name: String
+
+    var body: some View {
+        let letter = name.first.map { String($0).uppercased() } ?? "?"
+        let seed = name.unicodeScalars.reduce(0) { ($0 &* 31 &+ Int($1.value)) & 0xFFFF }
+        Text(letter)
+            .font(.system(size: 11, weight: .bold))
+            .foregroundStyle(.white)
+            .frame(width: 22, height: 22)
+            .background(RoundedRectangle(cornerRadius: 6, style: .continuous)
+                .fill(Palette.badges[seed % Palette.badges.count]))
+    }
+}
+
+// MARK: - Settings groups
+
+/// Uppercase grey label above a settings group.
+struct GroupLabel: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text.uppercased())
+            .font(Typography.groupLabel)
+            .foregroundStyle(Palette.sectionTitle)
+            .padding(.leading, 4)
+    }
+}
+
+/// Rounded box of rows separated by inset hairlines, like grouped rows in System Settings.
+struct SettingsGroup<Content: View>: View {
+    @ViewBuilder let content: Content
+
+    var body: some View {
+        VStack(spacing: 0) {
+            content
+        }
+        .background(RoundedRectangle(cornerRadius: 10, style: .continuous).fill(Palette.group))
+    }
+}
+
+/// Title, optional caption and a switch.
+struct SwitchRow: View {
+    let title: String
+    var caption: String?
+    @Binding var isOn: Bool
+    var showsDivider = false
+
+    var body: some View {
+        VStack(spacing: 0) {
+            if showsDivider { Divider().padding(.leading, 12) }
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(title).font(Typography.row)
+                    if let caption { Subtitle(caption) }
+                }
+                Spacer(minLength: 0)
+                StatusSwitch(isOn: $isOn)
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, caption == nil ? 9 : 7)
+        }
     }
 }

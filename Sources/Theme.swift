@@ -1,27 +1,43 @@
 import SwiftUI
 
-/// Dashboard colours. `accent` is the only decorative colour; green, yellow and red are reserved
-/// for status and warnings. Greys are the system's semantic label colours, so text matches native
-/// dark-mode controls.
+/// Dashboard colours: neutral greys like the macOS desktop widgets. The only colours are lime,
+/// yellow and red, and they always mean status: fine, high, critical. No blue anywhere.
 enum Palette {
-    /// The main accent: change it here to recolour the CPU title, menu bar pills and checkbox.
-    static let accent = Color(hex: 0x0A84FF)
-
-    /// Section tints (Apple dark-mode system colours), used only for section names and charts.
-    static let cpu = accent
-    static let memory = Color(hex: 0xBF5AF2)     // systemPurple
-    static let temperature = Color(hex: 0xFF9F0A) // systemOrange
-    static let power = Color(hex: 0x66D4CF)       // systemTeal
-
-    static let positive = Color(hex: 0x30D158)
+    /// "Fine": status dots, the memory bar, switches that are on.
+    static let positive = Color(hex: 0x8EDB5A)
     static let warning = Color(hex: 0xFFD60A)
     static let critical = Color(hex: 0xFF453A)
 
-    static let background = Color(hex: 0x141416)
+    /// Panel fill: the dark Calendar widget's vertical grey gradient, 20 % darker.
+    static let backgroundTop = Color(hex: 0x252525)
+    static let backgroundBottom = Color(hex: 0x0E0E0E)
+    /// Hairline rim: bright along the top and bottom edges, almost invisible on the sides.
+    static let rim = LinearGradient(
+        stops: [
+            .init(color: .white.opacity(0.34), location: 0),
+            .init(color: .white.opacity(0.08), location: 0.12),
+            .init(color: .white.opacity(0.05), location: 0.5),
+            .init(color: .white.opacity(0.08), location: 0.9),
+            .init(color: .white.opacity(0.26), location: 1),
+        ],
+        startPoint: .top, endPoint: .bottom
+    )
+
     static let sectionTitle = Color(nsColor: .secondaryLabelColor)
     static let secondary = Color.white.opacity(0.42)
     static let track = Color.white.opacity(0.1)
-    static let pillOff = Color.white.opacity(0.08)
+
+    /// Grouped rows in Settings and the segmented controls' track.
+    static let group = Color.white.opacity(0.06)
+    /// Buttons such as Back and Quit, and the selected segment.
+    static let control = Color.white.opacity(0.11)
+    static let controlSelected = Color.white.opacity(0.2)
+    static let switchOff = Color.white.opacity(0.16)
+
+    /// Muted tile colours behind process initials: grey and dark yellow, lime and red.
+    static let badges: [Color] = [
+        Color(hex: 0x424248), Color(hex: 0x5E4A2C), Color(hex: 0x46552E), Color(hex: 0x5C3634),
+    ]
 }
 
 /// Dashboard type scale. Every font has fixed-width digits so values do not jitter.
@@ -32,6 +48,12 @@ enum Typography {
     static var bigValue: Font { .system(size: 22, weight: .semibold).monospacedDigit() }
     static var mediumValue: Font { .system(size: 16, weight: .semibold).monospacedDigit() }
     static var unit: Font { .system(size: 12, weight: .medium).monospacedDigit() }
+    /// Dashboard status line and the "Top processes" header.
+    static var headline: Font { .system(size: 13, weight: .semibold) }
+    static var row: Font { .system(size: 13).monospacedDigit() }
+    static var screenTitle: Font { .system(size: 15, weight: .bold) }
+    /// Uppercase group labels in Settings, e.g. "SHOW IN MENU BAR".
+    static var groupLabel: Font { .system(size: 11, weight: .semibold) }
 
     /// ≈ -0.02 em at 22 pt.
     static let bigValueTracking: CGFloat = -0.4
@@ -40,7 +62,9 @@ enum Typography {
 /// Dashboard geometry.
 enum Metrics {
     static let width: CGFloat = 320
-    static let padding: CGFloat = 14
+    static let padding: CGFloat = 16
+    /// Panel corner radius, matching the desktop widgets.
+    static let cornerRadius: CGFloat = 22
     static let sectionSpacing: CGFloat = 13
     /// Between a section's header and its chart, bar or rows.
     static let innerSpacing: CGFloat = 7

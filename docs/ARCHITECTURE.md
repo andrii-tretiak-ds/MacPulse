@@ -7,7 +7,7 @@ project and no helper tools: `build.sh` compiles everything in `Sources/` with `
                      ┌──────────────────────────── main actor ─────────────────────────────┐
  NSWorkspace /       │  AppDelegate ──► SystemMonitor ──► menuBarSummary ──► StatusBarController
  lock notifications ─┼─► (suspend)        │  ▲   @Published                       │  NSStatusItem
-                     │                    │  │   cpu, memory, temperature,         │  NSPopover
+                     │                    │  │   cpu, memory, temperature,         │  DashboardPanel
                      │                    │  │   power, processes, thermal         ▼
                      │                    │  │                                DashboardView (SwiftUI)
                      └────────────────────┼──┼──────────────────────────────────────────────────┘
@@ -34,9 +34,12 @@ project and no helper tools: `build.sh` compiles everything in `Sources/` with `
 | `ThermalMonitor.swift` | macOS thermal pressure via `notify(3)` |
 | `Severity.swift` | Thresholds and warning colours shared by the menu bar and the dashboard |
 | `Preferences.swift` | Menu bar metrics, refresh interval, launch at login (`SMAppService`) |
-| `StatusBarController.swift` | Menu bar item, popover, outside-click handling, visibility tracking |
-| `DashboardView.swift` | Dashboard layout |
-| `DashboardComponents.swift` | Section title, subtitle, status dot, usage bar, metric pill, flow layout |
+| `StatusBarController.swift` | Menu bar item, opening and closing the dashboard panel, outside-click handling, visibility tracking |
+| `DashboardPanel.swift` | Borderless non-activating panel and the hosting view that reports the dashboard's size |
+| `DashboardView.swift` | Dashboard layout: status line, sections, Settings row |
+| `SettingsView.swift` | Settings page: menu bar metrics, refresh interval, launch at login, Quit |
+| `MacModel.swift` | Mac marketing name and RAM for the status line (`IODeviceTree:/product`) |
+| `DashboardComponents.swift` | Section title, subtitle, status dot, usage bar, switch, grey segmented control, process tile, settings groups |
 | `Theme.swift` | Colours (`Palette`), type scale (`Typography`), geometry (`Metrics`) |
 | `ProcessName.swift` | Shortens helper process names for display |
 
@@ -56,7 +59,7 @@ project and no helper tools: `build.sh` compiles everything in `Sources/` with `
 `SystemMonitor.updatePlan()` recomputes the plan whenever something relevant changes:
 
 - **Dashboard open:** CPU, RAM and processes every 2 s. Temperatures, power and fans every 5 s.
-- **Menu bar only:** CPU and RAM at the user's interval (2 or 5 s) if either is shown. Temperatures
+- **Menu bar only:** CPU and RAM at the user's interval (1, 2, 5 or 10 s) if either is shown. Temperatures
   every 10 s, and only the families shown in the menu bar.
 - **Item not visible:** the status item window's occlusion state is observed. In full-screen apps,
   with an auto-hidden menu bar or when the item is pushed behind the notch, all menu bar sampling
@@ -71,6 +74,9 @@ The item is an `NSStatusItem` with an attributed title, not a SwiftUI `MenuBarEx
 `MenuBarExtra` renders its label as a monochrome template, which drops the warning colours, and it
 re-renders a SwiftUI scene on every update.
 
+- Each metric group starts with an SF Symbol (`cpu`, `memorychip`, one `thermometer.medium` for all
+  temperatures) in an `NSTextAttachment`. Template symbols in an attachment are tinted with their
+  run's text colour, so the icons follow the dimming rules below exactly like the text.
 - Text is `monospacedDigitSystemFont(12, .semibold)`. Normal values carry no colour, so the button
   uses its own title colour: it follows light and dark menu bars and dims on an inactive display like
   system items. Any explicit colour, even `labelColor`, would stay bright there. Warnings use
@@ -89,34 +95,42 @@ re-renders a SwiftUI scene on every update.
 
 ## Dashboard
 
-- Shown in an `NSPopover` (`.transient`, `animates = false`, so it opens instantly) hosting `DashboardView` in an `NSHostingController`. The
-  hosting controller is created on every open and released on close, so the SwiftUI hierarchy
-  doesn't stay in memory while only the menu bar is used.
-- The popover is forced to `darkAqua`. Its arrow is hidden (see [Private APIs](#private-apis)),
-  matching the arrow-less menu bar panels of macOS 26+ such as Control Center and Wi‑Fi.
-- An accessory (no Dock icon) app isn't always allowed to activate on macOS 14+, and then a
-  transient popover never sees outside clicks. A global mouse-down monitor, which needs no
-  permission, closes it reliably.
-- Every close request goes through `popoverShouldClose`, which returns `false`, fades the popover
-  window's alpha out over 0.18 s and then calls `close()` (which doesn't consult the delegate).
-- **No animations.** SwiftUI inside a popover renders through Core Graphics on the CPU. Rolling-digit
+- Shown in `DashboardPanel`, a borderless, non-activating `NSPanel` at `.popUpMenu` level, 5 pt
+  below the menu bar and centred under the item. It replaced `NSPopover`, whose Liquid Glass chrome
+  draws its own light frame and corner radius. The SwiftUI content draws the whole shape, styled
+  after the dark desktop widgets: a grey gradient, a hairline rim that is bright only along the top
+  and bottom edges, and 22 pt continuous corners. The window adds only the system shadow
+  (`invalidateShadow()` after each resize, because the shadow follows the drawn shape).
+- Non-activating, like Spotlight: the panel becomes key (Esc closes it, ⌘Q quits) without
+  activating the app, so the frontmost app keeps its menu bar. The status item stays highlighted
+  while the panel is open, like system menu bar items.
+- `DashboardHostingView` (an `NSHostingView` subclass) is created on every open and released on
+  close, so the SwiftUI hierarchy doesn't stay in memory while only the menu bar is used. It reports
+  each change of the content's intrinsic size, and the panel is resized with its top edge fixed.
+- Clicks anywhere outside (other apps, the desktop, other menu bar items) are caught by a global
+  mouse-down monitor, which needs no permission; a Space change closes the panel too. Closing fades
+  the window's alpha out over 0.18 s; opening is instant.
+- **No animations.** SwiftUI inside the panel renders through Core Graphics on the CPU. Rolling-digit
   transitions (`.contentTransition(.numericText())`) blurred every frame on the CPU and kept an
   open dashboard at ~14 % of a core. Without animations it is under 1 %. Values update instantly. The
-  only animations left are the cross-fade when switching the process list and the window fade on
+  only animations left are the switch knob when toggled and the window fade on
   close, which Core Animation composites without re-rendering SwiftUI.
-- Colours live in `Theme.swift`. `Palette.accent` is the main accent. Each section has one tint used
-  only for its title and bar. Green, yellow and red are reserved for status and warnings.
+- Colours live in `Theme.swift`. Section titles are grey with an SF Symbol, values are white, and
+  the only colours are lime, yellow and red, always meaning fine / high / critical (status dots,
+  memory bar, switches that are on). There is no blue: switches and segmented controls are drawn by
+  hand (`StatusSwitch`, `GreySegmented`) because the system ones use the accent colour.
+- `DashboardView` and `SettingsView` share one panel; `DashboardView` swaps between them with a
+  `@State` flag that resets on every opening, and the panel resizes to whichever page is shown.
 
 ## Private APIs
 
-MacPulse uses only public frameworks, plus three undocumented mechanisms. Each one is optional, so if
+MacPulse uses only public frameworks, plus two undocumented mechanisms. Each one is optional, so if
 it stops working the feature degrades and the app does not crash:
 
 | What | Used for | If it disappears |
 |---|---|---|
 | AppleSMC user client (selector 2), reached through public `IOServiceOpen` / `IOConnectCallStructMethod`, read-only | CPU/GPU temperatures, power, fans | Those sections are hidden |
 | `IOHIDEventSystemClient*` functions, resolved with `dlsym` | SoC die temperature | The SoC column is hidden |
-| `NSPopover` key `shouldHideAnchor`, set only after a `responds(to:)` check | Hiding the popover arrow | The arrow is shown |
 
 ## Building
 

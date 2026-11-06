@@ -7,13 +7,13 @@ P/E-core load, memory and swap, real CPU / GPU / SoC temperatures, power draw, f
 heaviest processes.
 
 <p align="center">
-  <img src="docs/images/dashboard.png" width="392" alt="MacPulse dashboard: CPU, memory, temperature, power, top processes and menu bar settings">
+  <img src="docs/images/dashboard.png" width="320" alt="MacPulse dashboard: status line, CPU, memory, temperature tiles, power, top processes and the Settings row">
 </p>
 
 Menu bar item:
 
 ```
-10% · 17 GB
+[cpu] 10%  [memory chip] 17 GB
 ```
 
 - **Native and light.** About 300 KB, written in Swift with AppKit and SwiftUI. It has no Dock icon
@@ -53,7 +53,7 @@ Menu bar item:
 
 1. Download `MacPulse-<version>-arm64.zip` from the [latest release](../../releases/latest).
 2. Unzip it and move **MacPulse.app** to **/Applications**.
-3. Open it. A menu bar item such as `10% · 17 GB` appears and there is no window or Dock icon.
+3. Open it. A menu bar item such as `[cpu] 10%  [memory chip] 17 GB` appears and there is no window or Dock icon.
 
 **"MacPulse can't be opened" / "Apple could not verify…":** the release is ad-hoc signed, not
 notarized by Apple, because notarization needs a paid developer account. Open it once in either of
@@ -80,7 +80,8 @@ General › Login Items**.
 
 ### Menu bar
 
-The item shows the metrics you choose, separated by `·`, in the menu bar's own font colour:
+The item shows the metrics you choose, each after its SF Symbol icon (one thermometer for all
+temperatures), in the menu bar's own font colour:
 
 | Metric | Example | Turns orange / red at |
 |---|---|---|
@@ -98,21 +99,22 @@ Click the item to open the dashboard and click anywhere outside it to close it.
 
 | Section | What you see |
 |---|---|
+| **Status** | `All systems normal` with a lime dot, or the most serious current problem (high CPU load, memory pressure, running hot, thermal pressure) in yellow or red. On the right, the Mac model and its RAM |
 | **CPU** | Total load, plus performance (P) and efficiency (E) cluster load |
-| **Memory** | Used / total, swap in use, usage bar, macOS memory pressure (green / yellow / red dot) |
+| **Memory** | Used / total, swap in use, usage bar, macOS memory pressure (lime / yellow / red dot) |
 | **Temperature** | CPU, GPU and SoC die averages with the hottest sensor of each, plus the macOS thermal state (Nominal, Fair, Serious, Critical) |
 | **Power** | Whole-system power draw in watts and fan speed (`Fans off` when idle or fanless) |
-| **Top processes** | Your three heaviest processes by CPU or by memory (switch with CPU / Memory). Helper processes are shortened, e.g. `Google Chrome Helper (Renderer)` → `Chrome · Renderer` |
-| **Menu bar** | Toggle CPU, RAM, CPU°, GPU° and SoC° in the menu bar, and click **Refresh** to switch the menu bar update interval between 2 s and 5 s |
+| **Top processes** | Your three heaviest processes by CPU or by memory (switch with CPU / Memory), each with an initial tile. Helper processes are shortened, e.g. `Google Chrome Helper (Renderer)` → `Chrome · Renderer` |
+| **Settings** | A second page: switches for CPU, RAM, CPU°, GPU° and SoC° in the menu bar (each with its current value), the menu bar refresh interval (1, 2, 5 or 10 s), Launch at login and Quit (⌘Q). ⌘, opens it, ⌘[ goes back |
 
-Green, yellow and red are only used for status and warnings. Sections a Mac can't report, such as
+Lime, yellow and red are the only colours, and they only mean status. Sections a Mac can't report, such as
 a sensor that doesn't exist or no power reading, take no space.
 
 ## What is measured
 
 | Metric | Source | Interval |
 |---|---|---|
-| CPU % (total, P-cores, E-cores) | `host_processor_info` tick deltas. P/E mapping from `IODeviceTree:/cpus` (`cluster-type`) | menu bar 2 or 5 s, dashboard 2 s |
+| CPU % (total, P-cores, E-cores) | `host_processor_info` tick deltas. P/E mapping from `IODeviceTree:/cpus` (`cluster-type`) | menu bar 1, 2, 5 or 10 s, dashboard 2 s |
 | Memory used / total | `host_statistics64`: app (anonymous − purgeable) + wired + compressed, the same as Activity Monitor's "Memory Used" | same as CPU |
 | Swap | `vm.swapusage` | same as CPU |
 | Memory pressure | `kern.memorystatus_vm_pressure_level` | same as CPU |
@@ -146,8 +148,8 @@ Measured on an M4 Pro with macOS 27, two displays:
 
 Most of the menu bar cost is macOS itself, which re-snapshots a status item on every change. So the
 CPU label ignores ±1-point jitter (changes of 2+ points appear at once, smaller ones within 10 s),
-and the item has a fixed width. The dashboard deliberately has no animations: SwiftUI renders a
-popover on the CPU, and rolling-digit transitions alone used ~14 % of a core.
+and the item has a fixed width. The dashboard deliberately has no animations: SwiftUI renders the
+dashboard on the CPU, and rolling-digit transitions alone used ~14 % of a core.
 
 ## Privacy and permissions
 

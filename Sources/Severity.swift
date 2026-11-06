@@ -73,6 +73,15 @@ enum Severity {
         }
     }
 
+    /// Orders severities so the most serious problem can be picked.
+    var rank: Int {
+        switch self {
+        case .normal: 0
+        case .high: 1
+        case .critical: 2
+        }
+    }
+
     /// Dashboard colour: `normal` when nothing is wrong, yellow/red otherwise.
     func color(or normal: Color) -> Color {
         switch self {
