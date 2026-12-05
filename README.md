@@ -1,3 +1,5 @@
+> **This repository has moved to [github.com/Andrii23LV/MacPulse](https://github.com/Andrii23LV/MacPulse).** New releases are published there.
+
 # MacPulse
 
 **A tiny, free, native system monitor for the macOS menu bar on Apple Silicon.**
